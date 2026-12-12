@@ -18,7 +18,7 @@ depends=(
     'glibc'
 )
 # Also needs the Flutter SDK on PATH, which the Arch repositories do not ship:
-# https://docs.flutter.dev/get-started/install
+# see scripts/install_flutter.sh.
 makedepends=(
     'clang'
     'cmake'

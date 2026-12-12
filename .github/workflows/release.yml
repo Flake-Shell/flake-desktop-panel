@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------
+# GitHub Actions — Release
+#
+# On any tag: build every package, then publish them on the GitHub
+# Release of that tag. A missing release is created, with the
+# changelog since the previous tag as its text; an existing one gets
+# the packages, and the changelog only if it has no text yet.
+# ---------------------------------------------------------------
+
+name: Release
+
+on:
+  push:
+    tags: ["**"]
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    uses: ./.github/workflows/build-deb.yml
+
+  arch:
+    uses: ./.github/workflows/build-arch-pkg.yml
+
+  release:
+    name: Publish the release
+    needs: [deb, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+
+    steps:
+      # For .github/tag-changelog-config.js only.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+
+      # Compares the two highest semver tags through the GitHub API, or starts
+      # at the first commit if there is only one tag.
+      - name: Generate the changelog
+        id: changelog
+        uses: loopwerk/tag-changelog@v1
+        with:
+          token: ${{ github.token }}
+          config_file: .github/tag-changelog-config.js
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          CHANGES: ${{ steps.changelog.outputs.changes }}
+        run: |
+          ls -l release
+          printf '%s\n' "$CHANGES" > notes.md
+          if body="$(gh release view "$TAG" --json body --jq .body 2>/dev/null)"; then
+            gh release upload "$TAG" release/* --clobber
+            if [ -z "$body" ]; then
+              gh release edit "$TAG" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" release/* --verify-tag --title "$TAG" --notes-file notes.md
+          fi

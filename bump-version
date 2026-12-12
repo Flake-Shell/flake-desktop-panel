@@ -73,8 +73,8 @@ echo "Updated pubspec.yaml: version: ${new_version}"
 
 # Update arch/PKGBUILD
 if [[ -f "$pkgbuild" ]]; then
-    sed -i "s/^pkgver=.*/pkgver=${new_upstream}/" "$pkgbuild"
-    echo "Updated arch/PKGBUILD: pkgver=${new_upstream}"
+    sed -i "s/^pkgver=.*/pkgver=${new_upstream}/; s/^pkgrel=.*/pkgrel=${new_build}/" "$pkgbuild"
+    echo "Updated arch/PKGBUILD: pkgver=${new_upstream} pkgrel=${new_build}"
 fi
 
 # Update debian/changelog

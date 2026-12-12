@@ -3,7 +3,7 @@
 export DH_VERBOSE=1
 
 # Built with Flutter, which Debian and Ubuntu do not ship: put flutter on PATH
-# first.
+# first (see scripts/install_flutter.sh).
 FLUTTER ?= flutter
 
 # The files to install are listed in debian/install and debian/links.
@@ -21,6 +21,10 @@ override_dh_auto_build:
 
 # dwz cannot read the DWARF 5 debug info of clang, which Flutter builds with.
 override_dh_dwz:
+
+# No -dbgsym package.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
 
 # The bundled libraries are private to this package.
 override_dh_shlibdeps:

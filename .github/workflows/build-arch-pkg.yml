@@ -1,0 +1,77 @@
+# ---------------------------------------------------------------
+# GitHub Actions — Build Arch Linux package (.pkg.tar.zst)
+# ---------------------------------------------------------------
+
+name: Build Arch Package
+
+on:
+  # By hand with "Run workflow", or from release.yml when any tag is pushed.
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-arch-pkg:
+    name: Arch Linux (.pkg.tar.zst) [${{ matrix.arch }}]
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            image: archlinux:base-devel
+          # Arch has no official aarch64 image; this one is Arch Linux ARM.
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            image: menci/archlinuxarm:base-devel
+
+    steps:
+      - name: Disable pacman sandbox (aarch64 only)
+        if: matrix.arch == 'aarch64'
+        run: sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+
+      - name: Install base dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git unzip
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # The Arch repositories ship no Flutter.
+      - name: Install Flutter
+        run: scripts/install_flutter.sh
+
+      # arch/PKGBUILD builds directly from this checkout (no remote source).
+      # makepkg refuses to run as root, and Flutter writes into its SDK.
+      - name: Build package with makepkg
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chmod 0440 /etc/sudoers.d/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE" /opt/flutter
+
+          cd arch
+          HOME=/home/builder PKGEXT=.pkg.tar.zst runuser -u builder -- \
+            makepkg --syncdeps --cleanbuild --noconfirm
+
+      - name: Check that the package installs
+        run: |
+          pacman -U --noconfirm arch/*.pkg.tar.zst
+          test -x /usr/bin/flake-desktop-panel
+          if ldd /usr/bin/flake-desktop-panel | grep 'not found'; then exit 1; fi
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: flake-desktop-panel-arch-pkg-${{ matrix.arch }}
+          path: arch/*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 30
