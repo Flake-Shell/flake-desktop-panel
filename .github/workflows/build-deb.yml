@@ -75,7 +75,11 @@ jobs:
         run: |
           apt-get install -y --no-install-recommends ./deb-output/*.deb
           test -x /usr/bin/flake-desktop-panel
-          if ldd /usr/bin/flake-desktop-panel | grep 'not found'; then exit 1; fi
+          # Not ldd: before glibc 2.42 it looks for the bundled libraries next to
+          # the link in /usr/bin. This lists what a real start would load.
+          libs="$(LD_TRACE_LOADED_OBJECTS=1 /usr/bin/flake-desktop-panel)"
+          echo "$libs"
+          if grep 'not found' <<< "$libs"; then exit 1; fi
 
       - name: Upload package artifacts
         uses: actions/upload-artifact@v7
