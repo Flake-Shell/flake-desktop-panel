@@ -10,6 +10,7 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     tags: ["**"]
 
@@ -26,6 +27,7 @@ jobs:
   release:
     name: Publish the release
     needs: [deb, arch]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
