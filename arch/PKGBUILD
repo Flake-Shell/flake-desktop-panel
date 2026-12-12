@@ -1,0 +1,70 @@
+# Maintainer: CharOfString <root@charofstring.cc>
+
+pkgname=flake-desktop-panel
+pkgver=1.0.1
+pkgrel=2
+pkgdesc='FlakeShell desktop panel — Wayland wallpaper & panel via LayerShell'
+arch=('x86_64' 'aarch64')
+url="https://github.com/Flake-Shell/flake-desktop-panel"
+license=('GPL-3.0-or-later')
+depends=(
+    'gtk3'
+    'gtk-layer-shell'
+    'glib2'
+    'fontconfig'
+    'libepoxy'
+    'wayland'
+    'libstdc++'
+    'glibc'
+)
+# Also needs the Flutter SDK on PATH, which the Arch repositories do not ship:
+# https://docs.flutter.dev/get-started/install
+makedepends=(
+    'clang'
+    'cmake'
+    'git'
+    'ninja'
+    'pkgconf'
+)
+# Release builds carry no debug info, so there is nothing for a -debug package.
+options=('!debug')
+# Build straight from this repository's source tree (the parent of the
+# directory holding this PKGBUILD) instead of downloading a remote tarball.
+source=()
+sha256sums=()
+
+_srcroot() {
+    realpath "$startdir/.."
+}
+
+# Flutter's name for the target architecture, as used in its build directory.
+_flutter_arch() {
+    case "$CARCH" in
+        x86_64) echo x64 ;;
+        aarch64) echo arm64 ;;
+    esac
+}
+
+build() {
+    cd "$(_srcroot)"
+    # CMake only reads makepkg's compiler flags on its first run, so drop the
+    # configuration left behind by a development build.
+    rm -rf "build/linux/$(_flutter_arch)/release"
+    # Only downloads what is missing from the local pub cache.
+    flutter pub get --enforce-lockfile
+    flutter build linux --release --no-pub
+}
+
+package() {
+    cd "$(_srcroot)"
+
+    # The executable looks for lib/ and data/ next to itself, so the bundle has
+    # to stay in one piece; /usr/bin only gets a link to it.
+    install -d "$pkgdir/usr/lib/$pkgname" "$pkgdir/usr/bin"
+    cp -r --no-preserve=ownership "build/linux/$(_flutter_arch)/release/bundle/." \
+        "$pkgdir/usr/lib/$pkgname/"
+    ln -s "../lib/$pkgname/$pkgname" "$pkgdir/usr/bin/$pkgname"
+
+    install -Dm644 -t "$pkgdir/usr/share/applications" data/flake-desktop-panel.desktop
+    install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}

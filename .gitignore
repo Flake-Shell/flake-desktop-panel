@@ -122,6 +122,19 @@ app.*.symbols
 !/packages/flutter_tools/test/data/dart_dependencies_test/**/.packages
 !/dev/ci/**/Gemfile.lock
 
+# makepkg outputs
+arch/src/
+arch/pkg/
+arch/*.pkg.tar.*
+
+# debhelper outputs
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/flake-desktop-panel/
+debian/*.substvars
+debian/*.debhelper.log
+
 # IDE
 vscode/*
 .idea/*

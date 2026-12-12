@@ -1,0 +1,27 @@
+Source: flake-desktop-panel
+Section: x11
+Priority: optional
+Maintainer: CharOfString <root@charofstring.cc>
+# Also needs the Flutter SDK on PATH: see debian/rules.
+Build-Depends:
+ debhelper-compat (= 13),
+ clang,
+ cmake,
+ git,
+ libglib2.0-dev,
+ libgtk-3-dev,
+ libgtk-layer-shell-dev,
+ ninja-build,
+ pkgconf | pkg-config
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://github.com/Flake-Shell/flake-desktop-panel
+
+Package: flake-desktop-panel
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends}
+Description: FlakeShell desktop panel
+ Wayland wallpaper and panel built with Flutter using the LayerShell protocol.
+ Supports multi-monitor setups and DBus-controlled wallpaper management.

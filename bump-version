@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+
+# Copyright (C) 2026 CharOfString <root@charofstring.cc>
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 3 of the License, or (at your option) any later
+# version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+# FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+# details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+# -----------------------------------------------------------------------------
+# Bump version across pubspec.yaml, arch/PKGBUILD, and debian/changelog.
+#
+# Usage:
+#   ./bump-version [new_version]
+#
+# If new_version is not provided, it auto-increments the build number from
+# pubspec.yaml (e.g., 1.0.0+1 -> 1.0.0+2).
+
+set -euo pipefail
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+pubspec="$script_dir/pubspec.yaml"
+pkgbuild="$script_dir/arch/PKGBUILD"
+deb_changelog="$script_dir/debian/changelog"
+
+usage() {
+    echo "Usage: $0 [new_version]"
+    echo ""
+    echo "Bump version across pubspec.yaml, arch/PKGBUILD, and debian/changelog."
+    echo ""
+    echo "If new_version is not provided, auto-increments the build number."
+    echo "Example: 1.0.0+1 -> 1.0.0+2"
+    exit "${1:-0}"
+}
+
+# Parse current version from pubspec.yaml
+current_version=$(grep -E '^version:' "$pubspec" | head -1 | sed 's/^version: *//')
+current_upstream="${current_version%%+*}"
+current_build="${current_version##*+}"
+
+if [[ "$current_upstream" == "$current_build" ]]; then
+    current_build="1"
+fi
+
+new_version="${1:-}"
+
+if [[ -z "$new_version" ]]; then
+    # Auto-increment build number
+    new_build=$((current_build + 1))
+    new_version="${current_upstream}+${new_build}"
+    echo "Auto-incrementing: ${current_version} -> ${new_version}"
+else
+    echo "Setting version: ${current_version} -> ${new_version}"
+fi
+
+new_upstream="${new_version%%+*}"
+new_build="${new_version##*+}"
+
+if [[ "$new_upstream" == "$new_build" ]]; then
+    new_build="1"
+fi
+
+# Update pubspec.yaml
+sed -i "s/^version:.*/version: ${new_version}/" "$pubspec"
+echo "Updated pubspec.yaml: version: ${new_version}"
+
+# Update arch/PKGBUILD
+if [[ -f "$pkgbuild" ]]; then
+    sed -i "s/^pkgver=.*/pkgver=${new_upstream}/" "$pkgbuild"
+    echo "Updated arch/PKGBUILD: pkgver=${new_upstream}"
+fi
+
+# Update debian/changelog
+if [[ -f "$deb_changelog" ]]; then
+    # Get author info
+    author=$(git config user.name)
+    email=$(git config user.email)
+    date=$(LC_ALL=C date '+%a, %d %b %Y %H:%M:%S %z')
+
+    # Create new changelog entry
+    new_entry="flake-desktop-panel (${new_upstream}-${new_build}) unstable; urgency=medium
+
+  * Version bump to ${new_version}.
+
+ -- ${author} <${email}>  ${date}
+"
+
+    # Prepend to changelog
+    echo "$new_entry" | cat - "$deb_changelog" > "$deb_changelog.tmp"
+    mv "$deb_changelog.tmp" "$deb_changelog"
+    echo "Updated debian/changelog"
+fi
+
+echo ""
+echo "Version bumped to ${new_version}"

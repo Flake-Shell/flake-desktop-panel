@@ -7,7 +7,7 @@ void main(List<String> args) async {
   print('FlakeShell Launcher');
   print('===================');
 
-  final executable = 'build/linux/x64/debug/bundle/flake_desktop_panel';
+  final executable = 'build/linux/x64/debug/bundle/flake-desktop-panel';
   if (!File(executable).existsSync()) {
     print('Error: Executable not found at $executable');
     print('Please run: flutter build linux');

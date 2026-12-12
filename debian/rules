@@ -1,0 +1,27 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE=1
+
+# Built with Flutter, which Debian and Ubuntu do not ship: put flutter on PATH
+# first.
+FLUTTER ?= flutter
+
+# The files to install are listed in debian/install and debian/links.
+%:
+	dh $@
+
+override_dh_auto_configure:
+	# Drop the CMake configuration left behind by a development build.
+	rm -rf build/linux/*/release
+	# Only downloads what is missing from the local pub cache.
+	$(FLUTTER) pub get --enforce-lockfile
+
+override_dh_auto_build:
+	$(FLUTTER) build linux --release --no-pub
+
+# dwz cannot read the DWARF 5 debug info of clang, which Flutter builds with.
+override_dh_dwz:
+
+# The bundled libraries are private to this package.
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(CURDIR)/debian/flake-desktop-panel/usr/lib/flake-desktop-panel/lib

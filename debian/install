@@ -1,0 +1,2 @@
+build/linux/*/release/bundle/* usr/lib/flake-desktop-panel
+data/flake-desktop-panel.desktop usr/share/applications

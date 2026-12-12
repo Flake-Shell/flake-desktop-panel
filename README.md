@@ -1,17 +1,25 @@
-# flake_desktop_panel
+# Flake Desktop Panel
+## Introduction
+Flake Desktop Panel is the wallpaper layer for `flake-shell`. It is written using Flutter and currently is Wayland only.
 
-A new Flutter project.
+## D-Bus
+### Wallpaper Configuration
+To set wallpaper:
+```bash
+busctl call cc.charofstring.flakeshell.panel \
+  /cc/charofstring/FlakeShell/Panel \
+  cc.charofstring.flakeshell.Panel \
+  SetWallpaper s \
+  '<WALLPAPER_ABSOLUTE_PATH>'
+```
 
-## Getting Started
+To get wallpaper path:
+```bash
+dbus-send --session --dest=cc.charofstring.flakeshell.panel \
+  --type=method_call --print-reply \
+  /cc/charofstring/FlakeShell/Panel \
+  cc.charofstring.flakeshell.Panel.GetWallpaper
+```
 
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Copying
+The project is licensed under GPL 3.0 or later. You may obtain a copy of the license [here](./COPYING).

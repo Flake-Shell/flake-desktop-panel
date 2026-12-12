@@ -1,0 +1,20 @@
+flake-desktop-panel (1.0.1-2) unstable; urgency=medium
+
+  * Install the Flutter bundle in one piece, so that the program starts.
+  * Fix debian/rules, which make could not parse.
+  * Rename the executable to flake-desktop-panel and set the application ID to
+    cc.charofstring.flake.shell.desktop.panel.
+
+ -- CharOfString <root@charofstring.cc>  Sat, 12 Dec 2026 17:30:00 -0600
+
+flake-desktop-panel (1.0.1-1) unstable; urgency=medium
+
+  * Version bump to 1.0.1.
+
+ -- CharOfString <root@charofstring.cc>  Sat, 12 Dec 2026 17:05:53 -0600
+
+flake-desktop-panel (1.0.0-1) unstable; urgency=medium
+
+  * Initial release.
+
+ -- CharOfString <root@charofstring.cc>  Sat, 12 Dec 2026 16:00:00 +0800

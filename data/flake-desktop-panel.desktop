@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FlakeShell Desktop Panel
+Comment=Wayland wallpaper and panel via LayerShell
+Exec=flake-desktop-panel
+Categories=Utility;
+NoDisplay=true

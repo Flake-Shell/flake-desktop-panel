@@ -1,0 +1,38 @@
+2026-12-13  CharOfString  <root@charofstring.cc>
+
+	* bump-version: Add version bump script (pubspec.yaml, PKGBUILD,
+	  debian/changelog).
+	* pre-bump: Add pre-bump script for ChangeLog header generation.
+	* ChangeLog: Add GNU-style ChangeLog.
+	* debian/rules: Install to debian/tmp/, fix shlibdeps.
+	* debian/control: Use debhelper-compat (= 13), remove compat file.
+	* arch/PKGBUILD: Use git source, fix depends.
+	* pre-bump: Add pre-bump script for ChangeLog generation.
+	* bump-version: Add version bump script.
+	* ChangeLog: Add GNU-style ChangeLog.
+	* debian/changelog: Add initial Debian changelog entry.
+	* lib/main.dart: Remove debug overlay, use material_ui.
+	* lib/widgets/wallpaper_view.dart: Use material_ui.
+	* pubspec.yaml: Add material_ui dependency.
+	* linux/runner/dbus_service.cc: Use persistent method channel for
+	  wallpaper notifications, fix temporary channel issue.
+	* linux/runner/dbus_service.h: Add messenger parameter.
+	* lib/services/wallpaper_service.dart: Listen to method channel
+	  instead of polling config file.
+	* linux/runner/my_application.cc: Add DBus service init, fix
+	  layer shell config (BACKGROUND, exclusive_zone=0).
+	* linux/runner/CMakeLists.txt: Add dbus_service.cc, link LAYER_SHELL.
+	* linux/CMakeLists.txt: Add gtk-layer-shell-0 dependency.
+	* lib/services/monitor_service.dart: Add monitor detection service.
+	* lib/models/monitor_info.dart: Add monitor data model.
+	* bin/launcher.dart: Add multi-monitor launcher script.
+	* lib/main.dart: Add monitor routing, wallpaper loading.
+	* lib/widgets/wallpaper_view.dart: Add wallpaper display widget.
+	* pubspec.yaml: Add flutter_layer_shell git dependency.
+	* linux/runner/my_application.cc: Add layer shell init, monitor
+	  assignment, method channel for monitor enumeration.
+
+2026-12-12  CharOfString  <root@charofstring.cc>
+
+	* .gitignore: Add git ignore file.
+	* lib/main.dart: Create empty Flutter project.
