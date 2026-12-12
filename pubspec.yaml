@@ -30,6 +30,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_layer_shell:
+    git:
+      url: https://github.com/khalid151/flutter-layer-shell.git
   material_ui: ^1.1.0
 
   # The following adds the Cupertino Icons font to your application.
