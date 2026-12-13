@@ -1,6 +1,7 @@
 {
   "@@locale": "ru",
   "changeWallpaper": "Сменить обои",
+  "openTerminal": "Открыть терминал",
   "chooseWallpaper": "Выбор обоев",
   "images": "Изображения"
 }

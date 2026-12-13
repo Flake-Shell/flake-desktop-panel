@@ -6,11 +6,13 @@ import '../l10n/app_localizations.dart';
 /// Opens the desktop context menu where [child] is right-clicked.
 class DesktopMenu extends StatefulWidget {
   final VoidCallback onChangeWallpaper;
+  final VoidCallback onOpenTerminal;
   final Widget child;
 
   const DesktopMenu({
     super.key,
     required this.onChangeWallpaper,
+    required this.onOpenTerminal,
     required this.child,
   });
 
@@ -123,14 +125,27 @@ class _DesktopMenuState extends State<DesktopMenu>
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minWidth: 112),
-                  child: IntrinsicWidth(
-                    child: MenuItemButton(
-                      leadingIcon: const Icon(Icons.wallpaper),
-                      onPressed: () {
-                        _menu.close();
-                        widget.onChangeWallpaper();
-                      },
-                      child: Text(AppLocalizations.of(context).changeWallpaper),
+                    child: IntrinsicWidth(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.terminal),
+                          onPressed: () {
+                            _menu.close();
+                            widget.onOpenTerminal();
+                          },
+                          child: Text(AppLocalizations.of(context).openTerminal),
+                        ),
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.wallpaper),
+                          onPressed: () {
+                            _menu.close();
+                            widget.onChangeWallpaper();
+                          },
+                          child: Text(AppLocalizations.of(context).changeWallpaper),
+                        ),
+                      ],
                     ),
                   ),
                 ),

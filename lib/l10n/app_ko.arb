@@ -1,6 +1,7 @@
 {
   "@@locale": "ko",
   "changeWallpaper": "배경화면 변경",
+  "openTerminal": "터미널 열기",
   "chooseWallpaper": "배경화면 선택",
   "images": "이미지"
 }

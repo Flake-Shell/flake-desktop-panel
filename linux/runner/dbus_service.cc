@@ -18,6 +18,7 @@
 static guint s_registration_id = 0;
 static GDBusNodeInfo* s_introspection_data = nullptr;
 static FlMethodChannel* s_wallpaper_channel = nullptr;
+static FlMethodChannel* s_terminal_channel = nullptr;
 static GDBusConnection* s_connection = nullptr;
 
 // The main thread also draws the frames of Flutter, so nothing in here may block
@@ -431,6 +432,32 @@ static void wallpaper_method_call_cb(FlMethodChannel* channel,
   }
 }
 
+static void terminal_method_call_cb(FlMethodChannel* channel,
+                                    FlMethodCall* method_call,
+                                    gpointer user_data) {
+  const gchar* name = fl_method_call_get_name(method_call);
+  if (g_strcmp0(name, "openTerminal") == 0) {
+    // Get the localized desktop directory (e.g., ~/Desktop or ~/桌面)
+    const gchar* desktop = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
+    if (desktop == nullptr) {
+      desktop = g_get_home_dir();
+    }
+    gchar* argv[] = {(gchar*) "x-terminal-emulator", nullptr};
+    g_autoptr(GError) error = nullptr;
+    gboolean ok = g_spawn_async(desktop, argv, nullptr,
+                                G_SPAWN_SEARCH_PATH, nullptr, nullptr,
+                                nullptr, &error);
+    if (ok) {
+      fl_method_call_respond_success(method_call, nullptr, nullptr);
+    } else {
+      fl_method_call_respond_error(method_call, "terminal", error->message,
+                                   nullptr, nullptr);
+    }
+  } else {
+    fl_method_call_respond_not_implemented(method_call, nullptr);
+  }
+}
+
 static void set_wallpaper_cb(GObject* source, GAsyncResult* result,
                              gpointer user_data) {
   GDBusMethodInvocation* invocation = G_DBUS_METHOD_INVOCATION(user_data);
@@ -534,6 +561,12 @@ void flake_dbus_init(FlBinaryMessenger* messenger) {
       messenger, "flake_desktop_panel/wallpaper", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       s_wallpaper_channel, wallpaper_method_call_cb, nullptr, nullptr);
+
+  g_autoptr(FlStandardMethodCodec) terminal_codec = fl_standard_method_codec_new();
+  s_terminal_channel = fl_method_channel_new(
+      messenger, "flake_desktop_panel/terminal", FL_METHOD_CODEC(terminal_codec));
+  fl_method_channel_set_method_call_handler(
+      s_terminal_channel, terminal_method_call_cb, nullptr, nullptr);
 
   s_introspection_data = g_dbus_node_info_new_for_xml(introspection_xml,
                                                        nullptr);

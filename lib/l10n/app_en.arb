@@ -4,6 +4,10 @@
   "@changeWallpaper": {
     "description": "Item of the desktop context menu"
   },
+  "openTerminal": "Open terminal",
+  "@openTerminal": {
+    "description": "Item of the desktop context menu"
+  },
   "chooseWallpaper": "Choose a wallpaper",
   "@chooseWallpaper": {
     "description": "Title of the file chooser"

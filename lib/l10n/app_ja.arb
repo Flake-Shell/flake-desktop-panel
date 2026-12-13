@@ -1,6 +1,7 @@
 {
   "@@locale": "ja",
   "changeWallpaper": "壁紙を変更",
+  "openTerminal": "ターミナルを開く",
   "chooseWallpaper": "壁紙を選択",
   "images": "画像"
 }

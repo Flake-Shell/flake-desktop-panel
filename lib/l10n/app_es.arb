@@ -1,6 +1,7 @@
 {
   "@@locale": "es",
   "changeWallpaper": "Cambiar fondo de pantalla",
+  "openTerminal": "Abrir terminal",
   "chooseWallpaper": "Elegir fondo de pantalla",
   "images": "Imágenes"
 }

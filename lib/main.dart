@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
+import 'services/terminal_service.dart';
 import 'services/wallpaper_service.dart';
 import 'widgets/desktop_menu.dart';
 import 'widgets/wallpaper_view.dart';
@@ -134,6 +135,10 @@ class _WallpaperScreenState extends State<WallpaperScreen> {
     );
   }
 
+  void _openTerminal() {
+    TerminalService.openTerminal();
+  }
+
   @override
   void dispose() {
     _subscription.cancel();
@@ -146,6 +151,7 @@ class _WallpaperScreenState extends State<WallpaperScreen> {
       backgroundColor: Colors.transparent,
       body: DesktopMenu(
         onChangeWallpaper: _changeWallpaper,
+        onOpenTerminal: _openTerminal,
         child: _revision == 0
             ? const SizedBox.expand()
             : WallpaperView(wallpaperPath: _wallpaperPath, revision: _revision),
