@@ -10,7 +10,8 @@
 // Methods: SetWallpaper(s), GetWallpaper() -> s
 //
 // On SetWallpaper, also notifies Dart via method channel "flake_desktop_panel/wallpaper"
-// with method "onWallpaperChanged".
+// with method "onWallpaperChanged". On the same channel, Dart calls "pickWallpaper"
+// to let the user choose a wallpaper.
 void flake_dbus_init(FlBinaryMessenger* messenger);
 
 // Read the current wallpaper path from config. Caller must g_free() the result.

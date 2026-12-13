@@ -16,6 +16,7 @@ depends=(
     'wayland'
     'libstdc++'
     'glibc'
+    'xdg-desktop-portal'
 )
 # Also needs the Flutter SDK on PATH, which the Arch repositories do not ship:
 # see scripts/install_flutter.sh.

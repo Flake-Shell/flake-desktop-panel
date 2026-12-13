@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Service for reading and watching the wallpaper configuration.
@@ -13,8 +15,9 @@ import 'package:flutter/services.dart';
 class WallpaperService {
   static const String _configDir = '.local/config/flake-desktop-panel';
   static const String _configFile = 'wallpaper.conf';
-  static const MethodChannel _channel =
-      MethodChannel('flake_desktop_panel/wallpaper');
+  static const MethodChannel _channel = MethodChannel(
+    'flake_desktop_panel/wallpaper',
+  );
 
   static String get configPath {
     final home = Platform.environment['HOME'] ?? '';
@@ -31,8 +34,25 @@ class WallpaperService {
     return content;
   }
 
+  /// Let the user choose the wallpaper in the file chooser of the desktop portal.
+  /// The choice arrives through [watch].
+  static Future<void> pickWallpaper({
+    required String title,
+    required String filterName,
+  }) async {
+    try {
+      await _channel.invokeMethod('pickWallpaper', {
+        'title': title,
+        'filterName': filterName,
+      });
+    } on PlatformException catch (e) {
+      debugPrint('Failed to change the wallpaper: ${e.message}');
+    }
+  }
+
   /// Stream of wallpaper change notifications from native side.
-  /// Emits the new wallpaper path each time SetWallpaper is called via DBus.
+  /// Emits the new wallpaper path each time SetWallpaper is called via DBus or
+  /// the user chooses a wallpaper.
   static Stream<String?> watch() {
     final controller = StreamController<String?>();
 

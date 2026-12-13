@@ -30,9 +30,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   flutter_layer_shell:
     git:
       url: https://github.com/khalid151/flutter-layer-shell.git
+  intl: any # The version that flutter_localizations pins.
   material_ui: ^1.1.0
 
   # The following adds the Cupertino Icons font to your application.
@@ -55,6 +58,8 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+  # Generates AppLocalizations from lib/l10n/*.arb: see l10n.yaml.
+  generate: true
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

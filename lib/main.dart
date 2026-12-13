@@ -1,8 +1,11 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_layer_shell/flutter_layer_shell.dart';
+
+import 'l10n/app_localizations.dart';
 import 'services/monitor_service.dart';
 import 'services/wallpaper_service.dart';
+import 'widgets/desktop_menu.dart';
 import 'widgets/wallpaper_view.dart';
 
 void main(List<String> args) async {
@@ -11,62 +14,75 @@ void main(List<String> args) async {
   final monitorIndex = MonitorService.getMonitorIndexFromArgs(args);
   print('Starting FlakeShell for monitor $monitorIndex');
 
-  FlutterLayerShell.configure(edge: LayerShellEdge.TOP, size: 1080);
-
-  runApp(FlakeShellApp(monitorIndex: monitorIndex));
+  final wallpaperPath = await WallpaperService.getWallpaper();
+  runApp(FlakeShellApp(wallpaperPath: wallpaperPath));
 }
 
 class FlakeShellApp extends StatelessWidget {
-  final int monitorIndex;
+  /// The wallpaper to start with.
+  final String? wallpaperPath;
 
-  const FlakeShellApp({super.key, required this.monitorIndex});
+  const FlakeShellApp({super.key, this.wallpaperPath});
+
+  static ThemeData _theme(Brightness brightness) => ThemeData(
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: Colors.deepPurple,
+      brightness: brightness,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'FlakeShell Desktop Panel',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.deepPurple,
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
-      home: WallpaperScreen(monitorIndex: monitorIndex),
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      // The system setting picks one of them.
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
+      home: WallpaperScreen(wallpaperPath: wallpaperPath),
     );
   }
 }
 
 class WallpaperScreen extends StatefulWidget {
-  final int monitorIndex;
+  /// The wallpaper to start with.
+  final String? wallpaperPath;
 
-  const WallpaperScreen({super.key, required this.monitorIndex});
+  const WallpaperScreen({super.key, this.wallpaperPath});
 
   @override
   State<WallpaperScreen> createState() => _WallpaperScreenState();
 }
 
 class _WallpaperScreenState extends State<WallpaperScreen> {
-  String? _wallpaperPath;
+  late String? _wallpaperPath = widget.wallpaperPath;
+  int _revision = 0;
   StreamSubscription<String?>? _subscription;
 
   @override
   void initState() {
     super.initState();
-    _loadWallpaper();
     _subscription = WallpaperService.watch().listen((path) {
       if (mounted) {
-        setState(() => _wallpaperPath = path);
+        setState(() {
+          _wallpaperPath = path;
+          _revision++;
+        });
       }
     });
   }
 
-  Future<void> _loadWallpaper() async {
-    final path = await WallpaperService.getWallpaper();
-    if (mounted) {
-      setState(() => _wallpaperPath = path);
-    }
+  void _changeWallpaper() {
+    final l10n = AppLocalizations.of(context);
+    WallpaperService.pickWallpaper(
+      title: l10n.chooseWallpaper,
+      filterName: l10n.images,
+    );
   }
 
   @override
@@ -77,11 +93,15 @@ class _WallpaperScreenState extends State<WallpaperScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final screenSize = MediaQuery.of(context).size;
-
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: WallpaperView(wallpaperPath: _wallpaperPath),
+      body: DesktopMenu(
+        onChangeWallpaper: _changeWallpaper,
+        child: WallpaperView(
+          wallpaperPath: _wallpaperPath,
+          revision: _revision,
+        ),
+      ),
     );
   }
 }

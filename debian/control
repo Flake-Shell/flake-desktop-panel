@@ -21,7 +21,8 @@ Package: flake-desktop-panel
 Architecture: any
 Depends:
  ${shlibs:Depends},
- ${misc:Depends}
+ ${misc:Depends},
+ xdg-desktop-portal
 Description: FlakeShell desktop panel
  Wayland wallpaper and panel built with Flutter using the LayerShell protocol.
  Supports multi-monitor setups and DBus-controlled wallpaper management.

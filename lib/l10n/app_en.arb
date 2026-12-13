@@ -1,0 +1,15 @@
+{
+  "@@locale": "en",
+  "changeWallpaper": "Change wallpaper",
+  "@changeWallpaper": {
+    "description": "Item of the desktop context menu"
+  },
+  "chooseWallpaper": "Choose a wallpaper",
+  "@chooseWallpaper": {
+    "description": "Title of the file chooser"
+  },
+  "images": "Images",
+  "@images": {
+    "description": "Name of the file type filter in the file chooser"
+  }
+}

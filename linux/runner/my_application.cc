@@ -118,6 +118,9 @@ static void my_application_activate(GApplication* application) {
     gtk_layer_set_anchor(window, (GtkLayerShellEdge)i, TRUE);
   }
 
+  // Take the keyboard focus when clicked, for the context menu
+  gtk_layer_set_keyboard_mode(window, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
+
   // Assign to specific monitor if requested
   int monitor_index = parse_monitor_arg(self->dart_entrypoint_arguments);
   assign_monitor(window, monitor_index);

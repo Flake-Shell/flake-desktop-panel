@@ -1,0 +1,139 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/app_localizations.dart';
+
+/// Opens the desktop context menu where [child] is right-clicked.
+class DesktopMenu extends StatefulWidget {
+  final VoidCallback onChangeWallpaper;
+  final Widget child;
+
+  const DesktopMenu({
+    super.key,
+    required this.onChangeWallpaper,
+    required this.child,
+  });
+
+  @override
+  State<DesktopMenu> createState() => _DesktopMenuState();
+}
+
+class _DesktopMenuState extends State<DesktopMenu>
+    with SingleTickerProviderStateMixin {
+  final _menu = MenuController();
+  late final AppLifecycleListener _lifecycle;
+
+  // MenuAnchor can animate too, but its 500 ms are fixed.
+  late final _animation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 120),
+    reverseDuration: const Duration(milliseconds: 75),
+  );
+  late final _expansion = CurvedAnimation(
+    parent: _animation,
+    curve: Easing.standardDecelerate,
+    reverseCurve: Easing.standardAccelerate,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    // The desktop loses the focus when another window is clicked.
+    _lifecycle = AppLifecycleListener(onInactive: _menu.close);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _expansion.dispose();
+    _animation.dispose();
+    super.dispose();
+  }
+
+  void _handleOpen(Offset? position, VoidCallback showOverlay) {
+    void expand() {
+      showOverlay();
+      _animation.forward(from: 0);
+    }
+
+    if (_menu.isOpen) {
+      // Collapse at the old position first. A later request cancels this one.
+      _animation.reverse().whenComplete(expand);
+    } else {
+      expand();
+    }
+  }
+
+  void _handleClose(VoidCallback hideOverlay) {
+    _animation.reverse().whenComplete(hideOverlay);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _menu.close},
+      child: Focus(
+        autofocus: true,
+        child: RawMenuAnchor(
+          controller: _menu,
+          onOpenRequested: _handleOpen,
+          onCloseRequested: _handleClose,
+          overlayBuilder: _buildMenu,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _menu.close,
+            onSecondaryTapUp: (details) =>
+                _menu.open(position: details.localPosition),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMenu(BuildContext context, RawMenuOverlayInfo info) {
+    final colors = Theme.of(context).colorScheme;
+    return CustomSingleChildLayout(
+      // Keeps the menu on the screen.
+      delegate: DesktopTextSelectionToolbarLayoutDelegate(
+        anchor: info.anchorRect.topLeft + (info.position ?? Offset.zero),
+      ),
+      child: TapRegion(
+        groupId: info.tapRegionGroupId,
+        onTapOutside: (_) => _menu.close(),
+        child: FadeTransition(
+          opacity: _expansion,
+          // The Material 3 menu container.
+          child: Material(
+            color: colors.surfaceContainer,
+            shadowColor: colors.shadow,
+            elevation: 3,
+            borderRadius: BorderRadius.circular(4),
+            clipBehavior: Clip.hardEdge,
+            child: SizeTransition(
+              sizeFactor: _expansion,
+              alignment: Alignment.topCenter,
+              fixedCrossAxisSizeFactor: 1,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 112),
+                  child: IntrinsicWidth(
+                    child: MenuItemButton(
+                      leadingIcon: const Icon(Icons.wallpaper),
+                      onPressed: () {
+                        _menu.close();
+                        widget.onChangeWallpaper();
+                      },
+                      child: Text(AppLocalizations.of(context).changeWallpaper),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
