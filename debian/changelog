@@ -1,3 +1,10 @@
+flake-desktop-panel (1.0.2-flake1-1) unstable; urgency=medium
+
+  * Added wallpaper transition and desktop context menu。
+  * Every monitor can have its own wallpaper.
+
+ -- CharOfString <root@charofstring.cc>  Sat, 12 Dec 2026 20:27:29 -0600
+
 flake-desktop-panel (1.0.1-2) unstable; urgency=medium
 
   * Install the Flutter bundle in one piece, so that the program starts.
