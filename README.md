@@ -6,7 +6,7 @@ Flake Desktop Panel is the wallpaper layer for `flake-shell`. It is written usin
 ### Wallpaper Configuration
 To set wallpaper:
 ```bash
-busctl call cc.charofstring.flakeshell.panel \
+busctl --user call cc.charofstring.flakeshell.panel \
   /cc/charofstring/FlakeShell/Panel \
   cc.charofstring.flakeshell.Panel \
   SetWallpaper s \
