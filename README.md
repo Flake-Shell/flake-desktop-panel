@@ -4,7 +4,7 @@ Flake Desktop Panel is the wallpaper layer for `flake-shell`. It is written usin
 
 ## D-Bus
 ### Wallpaper Configuration
-To set wallpaper:
+To set the wallpaper of all monitors:
 ```bash
 busctl --user call cc.charofstring.flakeshell.panel \
   /cc/charofstring/FlakeShell/Panel \
@@ -13,7 +13,17 @@ busctl --user call cc.charofstring.flakeshell.panel \
   '<WALLPAPER_ABSOLUTE_PATH>'
 ```
 
-To get wallpaper path:
+To set the wallpaper of one monitor:
+```bash
+busctl --user call cc.charofstring.flakeshell.panel \
+  /cc/charofstring/FlakeShell/Panel \
+  cc.charofstring.flakeshell.Panel \
+  SetMonitorWallpaper ss \
+  'DP-1' '<WALLPAPER_ABSOLUTE_PATH>'
+```
+`ListMonitors` returns the names of the connected monitors, and `GetMonitorWallpaper` the wallpaper of one of them.
+
+To get the path of the default wallpaper, which the monitors without their own one show:
 ```bash
 dbus-send --session --dest=cc.charofstring.flakeshell.panel \
   --type=method_call --print-reply \

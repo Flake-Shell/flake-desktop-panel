@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -21,17 +22,91 @@ final _png = [
   0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-void main() {
-  testWidgets('the context menu opens the file chooser', (tester) async {
-    final calls = <MethodCall>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (
-      call,
-    ) async {
-      calls.add(call);
-      return null;
-    });
+/// Another screen. Only one view can render in tests.
+class _FakeView extends TestFlutterView {
+  _FakeView(TestFlutterView view, this.viewId)
+    : super(
+        view: view,
+        platformDispatcher: view.platformDispatcher,
+        display: view.display,
+      );
 
-    await tester.pumpWidget(const FlakeShellApp());
+  @override
+  final int viewId;
+
+  @override
+  void render(Scene scene, {Size? size}) {}
+
+  @override
+  void updateSemantics(SemanticsUpdate update) {}
+}
+
+void main() {
+  final wallpapers = <int, String>{};
+  final picks = <Object?>[];
+
+  setUp(() {
+    wallpapers.clear();
+    picks.clear();
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+        .setMockMethodCallHandler(_channel, (call) async {
+          if (call.method == 'getWallpaper') return wallpapers[call.arguments];
+          expect(call.method, 'pickWallpaper');
+          picks.add(call.arguments);
+          return null;
+        });
+  });
+
+  testWidgets('every screen has its own wallpaper', (tester) async {
+    wallpapers.addAll({1: '/one.png', 2: '/two.png'});
+    await tester.pumpWidget(
+      wrapWithView: false,
+      ViewCollection(
+        views: [
+          for (final id in const [1, 2])
+            View(
+              view: _FakeView(tester.view, id),
+              child: FlakeShellApp(key: ValueKey(id), viewId: id),
+            ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Finder on(int id, Finder finder) =>
+        find.descendant(of: find.byKey(ValueKey(id)), matching: finder);
+    String? path(int id) => tester
+        .widget<WallpaperView>(on(id, find.byType(WallpaperView)))
+        .wallpaperPath;
+    expect([path(1), path(2)], ['/one.png', '/two.png']);
+
+    await tester.tap(
+      on(2, find.byType(WallpaperView)),
+      buttons: kSecondaryButton,
+      warnIfMissed: false, // The menu around it takes the click.
+    );
+    await tester.pumpAndSettle();
+    expect(on(1, find.text('Change wallpaper')), findsNothing);
+    await tester.tap(on(2, find.text('Change wallpaper')));
+    await tester.pumpAndSettle();
+    expect((picks.single as Map)['viewId'], 2);
+
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      _channel.name,
+      _channel.codec.encodeMethodCall(
+        const MethodCall('onWallpaperChanged', {
+          'viewId': 2,
+          'path': '/new.png',
+        }),
+      ),
+      null,
+    );
+    await tester.pumpAndSettle();
+    expect([path(1), path(2)], ['/one.png', '/new.png']);
+  });
+
+  testWidgets('the context menu opens the file chooser', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     await tester.pumpAndSettle();
     expect(find.text('Change wallpaper'), findsNothing);
 
@@ -41,15 +116,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Change wallpaper'), findsNothing);
-    expect(calls.single.method, 'pickWallpaper');
-    expect(calls.single.arguments, {
+    expect(picks.single, {
       'title': 'Choose a wallpaper',
       'filterName': 'Images',
+      'viewId': 0,
     });
   });
 
   testWidgets('clicking elsewhere closes the context menu', (tester) async {
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     await tester.tapAt(const Offset(300, 200), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(find.text('Change wallpaper'), findsOneWidget);
@@ -74,7 +149,7 @@ void main() {
         )
         .height;
 
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     await tester.tapAt(const Offset(300, 200), buttons: kSecondaryButton);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -97,7 +172,7 @@ void main() {
     const second = Offset(100, 400);
     Rect menu() => tester.getRect(find.byType(SizeTransition).last);
 
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     await tester.tapAt(first, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     final open = menu();
@@ -119,7 +194,7 @@ void main() {
   });
 
   testWidgets('the last of several quick right-clicks wins', (tester) async {
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     for (final x in const [100.0, 200.0, 300.0, 400.0]) {
       await tester.tapAt(Offset(x, 200), buttons: kSecondaryButton);
       await tester.pump(const Duration(milliseconds: 20));
@@ -133,7 +208,7 @@ void main() {
   });
 
   testWidgets('the context menu stays on the screen', (tester) async {
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     await tester.tapAt(const Offset(795, 595), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(
@@ -148,7 +223,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
 
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     await tester.pumpAndSettle();
     expect(brightness(), Brightness.light);
 
@@ -158,7 +233,7 @@ void main() {
   });
 
   testWidgets('Escape closes the context menu', (tester) async {
-    await tester.pumpWidget(const FlakeShellApp());
+    await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     // Twice: the focus must come back for the second menu.
     for (var i = 0; i < 2; i++) {
       await tester.tapAt(const Offset(300, 200), buttons: kSecondaryButton);
@@ -187,7 +262,7 @@ void main() {
     testWidgets('the context menu is translated: $locale', (tester) async {
       tester.platformDispatcher.localesTestValue = [locale];
       addTearDown(tester.platformDispatcher.clearLocalesTestValue);
-      await tester.pumpWidget(const FlakeShellApp());
+      await tester.pumpWidget(const FlakeShellApp(viewId: 0));
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(300, 200), buttons: kSecondaryButton);
       await tester.pumpAndSettle();

@@ -21,6 +21,7 @@ class DesktopMenu extends StatefulWidget {
 class _DesktopMenuState extends State<DesktopMenu>
     with SingleTickerProviderStateMixin {
   final _menu = MenuController();
+  final _focus = FocusNode();
   late final AppLifecycleListener _lifecycle;
 
   // MenuAnchor can animate too, but its 500 ms are fixed.
@@ -45,6 +46,7 @@ class _DesktopMenuState extends State<DesktopMenu>
   @override
   void dispose() {
     _lifecycle.dispose();
+    _focus.dispose();
     _expansion.dispose();
     _animation.dispose();
     super.dispose();
@@ -52,6 +54,8 @@ class _DesktopMenuState extends State<DesktopMenu>
 
   void _handleOpen(Offset? position, VoidCallback showOverlay) {
     void expand() {
+      // For Escape: the focus may be on another screen.
+      _focus.requestFocus();
       showOverlay();
       _animation.forward(from: 0);
     }
@@ -73,6 +77,7 @@ class _DesktopMenuState extends State<DesktopMenu>
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): _menu.close},
       child: Focus(
+        focusNode: _focus,
         autofocus: true,
         child: RawMenuAnchor(
           controller: _menu,

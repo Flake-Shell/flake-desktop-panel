@@ -2,22 +2,20 @@
 #define FLAKE_DBUS_SERVICE_H_
 
 #include <flutter_linux/flutter_linux.h>
-#include <glib.h>
 
-// Initialize the DBus service.
+// Initialize the DBus service. Call screens_init() first.
 // Bus: cc.charofstring.flakeshell.panel
 // Path: /cc/charofstring/FlakeShell/Panel
-// Methods: SetWallpaper(s), GetWallpaper() -> s
+// Methods:
+//   SetWallpaper(s path): sets the wallpaper of all monitors
+//   GetWallpaper() -> s: the wallpaper of monitors that have no own one
+//   SetMonitorWallpaper(s monitor, s path), GetMonitorWallpaper(s monitor) -> s
+//   ListMonitors() -> as: the connected monitors, by connector name
 //
-// On SetWallpaper, also notifies Dart via method channel "flake_desktop_panel/wallpaper"
-// with method "onWallpaperChanged". On the same channel, Dart calls "pickWallpaper"
-// to let the user choose a wallpaper.
+// Changes are sent to Dart via method channel "flake_desktop_panel/wallpaper"
+// with method "onWallpaperChanged". On the same channel, Dart calls
+// "getWallpaper" to read the wallpaper of a view, and "pickWallpaper" to let the
+// user choose it.
 void flake_dbus_init(FlBinaryMessenger* messenger);
-
-// Read the current wallpaper path from config. Caller must g_free() the result.
-gchar* flake_dbus_get_wallpaper(void);
-
-// Get the config file path. Caller must g_free() the result.
-gchar* flake_dbus_get_config_path(void);
 
 #endif  // FLAKE_DBUS_SERVICE_H_
