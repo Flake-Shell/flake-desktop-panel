@@ -27,10 +27,11 @@ static GDBusConnection* s_connection = nullptr;
 #define PM_OBJECT_PATH "/org/flake/PersonalizationManager"
 #define PM_IFACE_NAME "org.flake.PersonalizationManager"
 
-static guint s_seed_subscription = 0;
-static guint s_variant_subscription = 0;
 static gchar* s_current_seed = nullptr;
 static gchar* s_current_variant = nullptr;
+
+// Defined in the personalization manager client section below.
+static void request_seed_recalculation(const gchar* path);
 
 // The main thread also draws the frames of Flutter, so nothing in here may block
 // it: files are copied in this pool, and the file chooser is another process.
@@ -502,14 +503,57 @@ static void personalization_signal_cb(GDBusConnection* connection,
   const gchar* value = nullptr;
   g_variant_get(parameters, "(&s)", &value);
 
+  bool updated = false;
   if (g_strcmp0(signal_name, "SeedChanged") == 0) {
-    g_free(s_current_seed);
-    s_current_seed = g_strdup(value);
+    if (g_strcmp0(s_current_seed, value) != 0) {
+      g_free(s_current_seed);
+      s_current_seed = g_strdup(value);
+      updated = true;
+    }
   } else if (g_strcmp0(signal_name, "VariantChanged") == 0) {
-    g_free(s_current_variant);
-    s_current_variant = g_strdup(value);
+    if (g_strcmp0(s_current_variant, value) != 0) {
+      g_free(s_current_variant);
+      s_current_variant = g_strdup(value);
+      updated = true;
+    }
   }
-  notify_dart_theme_changed();
+  if (updated) notify_dart_theme_changed();
+}
+
+// Handle PropertiesChanged for SeedColor and Variant. The service emits this
+// on startup as well as on changes, so a service that starts after the panel
+// still delivers its values.
+static void personalization_properties_changed_cb(
+    GDBusConnection* connection,
+    const gchar* sender,
+    const gchar* object_path,
+    const gchar* interface_name,
+    const gchar* signal_name,
+    GVariant* parameters,
+    gpointer user_data) {
+  const gchar* changed_interface = nullptr;
+  g_autoptr(GVariant) changed = nullptr;
+  g_autoptr(GVariant) invalidated = nullptr;
+  g_variant_get(parameters, "(&s@a{sv}@as)", &changed_interface, &changed,
+                &invalidated);
+  if (g_strcmp0(changed_interface, PM_IFACE_NAME) != 0) return;
+
+  bool updated = false;
+  g_autofree gchar* seed = nullptr;
+  if (g_variant_lookup(changed, "SeedColor", "s", &seed) &&
+      g_strcmp0(s_current_seed, seed) != 0) {
+    g_free(s_current_seed);
+    s_current_seed = g_steal_pointer(&seed);
+    updated = true;
+  }
+  g_autofree gchar* variant = nullptr;
+  if (g_variant_lookup(changed, "Variant", "s", &variant) &&
+      g_strcmp0(s_current_variant, variant) != 0) {
+    g_free(s_current_variant);
+    s_current_variant = g_steal_pointer(&variant);
+    updated = true;
+  }
+  if (updated) notify_dart_theme_changed();
 }
 
 // Async callback for the initial GetSeedColor call.
@@ -543,34 +587,39 @@ static void initial_variant_fetched(GObject* source, GAsyncResult* result,
   notify_dart_theme_changed();
 }
 
-// Subscribe to SeedChanged and VariantChanged signals, then fetch initial
-// values asynchronously. No blocking: if the service is not running, the
-// async calls fail silently and we keep the defaults.
+// Subscribe to the personalization manager's signals, then fetch the initial
+// seed color and variant asynchronously. No blocking: if the service is not
+// installed, the async calls fail silently and the defaults stay.
 static void flake_dbus_subscribe_personalization(void) {
   if (s_connection == nullptr) return;
 
-  s_seed_subscription = g_dbus_connection_signal_subscribe(
+  g_dbus_connection_signal_subscribe(
       s_connection, PM_BUS_NAME, PM_IFACE_NAME, "SeedChanged",
       PM_OBJECT_PATH, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
       personalization_signal_cb, nullptr, nullptr);
 
-  s_variant_subscription = g_dbus_connection_signal_subscribe(
+  g_dbus_connection_signal_subscribe(
       s_connection, PM_BUS_NAME, PM_IFACE_NAME, "VariantChanged",
       PM_OBJECT_PATH, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
       personalization_signal_cb, nullptr, nullptr);
 
-  // Fetch current values asynchronously.
+  g_dbus_connection_signal_subscribe(
+      s_connection, PM_BUS_NAME, "org.freedesktop.DBus.Properties",
+      "PropertiesChanged", PM_OBJECT_PATH, PM_IFACE_NAME,
+      G_DBUS_SIGNAL_FLAGS_NONE, personalization_properties_changed_cb,
+      nullptr, nullptr);
+
+  // The service is D-Bus activatable, so let the bus start it if needed. If it
+  // is not installed the calls fail asynchronously; the panel never waits.
   g_dbus_connection_call(s_connection, PM_BUS_NAME, PM_OBJECT_PATH,
                          PM_IFACE_NAME, "GetSeedColor", nullptr,
-                         G_VARIANT_TYPE("(s)"),
-                         G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr,
-                         initial_seed_fetched, nullptr);
+                         G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NONE, -1,
+                         nullptr, initial_seed_fetched, nullptr);
 
   g_dbus_connection_call(s_connection, PM_BUS_NAME, PM_OBJECT_PATH,
                          PM_IFACE_NAME, "GetVariant", nullptr,
-                         G_VARIANT_TYPE("(s)"),
-                         G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr,
-                         initial_variant_fetched, nullptr);
+                         G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NONE, -1,
+                         nullptr, initial_variant_fetched, nullptr);
 }
 
 // Ask personalization manager to recompute the seed from a wallpaper image.
@@ -580,7 +629,7 @@ static void request_seed_recalculation(const gchar* path) {
   g_dbus_connection_call(
       s_connection, PM_BUS_NAME, PM_OBJECT_PATH, PM_IFACE_NAME,
       "SetWallpaper", g_variant_new("(s)", path), nullptr,
-      G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr, nullptr, nullptr);
+      G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
 }
 
 // Handle Dart's getTheme method call.

@@ -16,6 +16,11 @@
 // with method "onWallpaperChanged". On the same channel, Dart calls
 // "getWallpaper" to read the wallpaper of a view, and "pickWallpaper" to let the
 // user choose it.
+//
+// The seed color and Material variant of flake-personalization-manager are
+// sent on "flake_desktop_panel/theme" with method "onThemeChanged"; Dart calls
+// "getTheme" to read the current values. All D-Bus calls are asynchronous and
+// the service is optional.
 void flake_dbus_init(FlBinaryMessenger* messenger);
 
 #endif  // FLAKE_DBUS_SERVICE_H_

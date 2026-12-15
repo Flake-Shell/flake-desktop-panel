@@ -4,12 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
 import 'services/terminal_service.dart';
+import 'services/theme_service.dart';
 import 'services/wallpaper_service.dart';
 import 'widgets/desktop_menu.dart';
 import 'widgets/wallpaper_view.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  ThemeService.start();
   runWidget(const Screens());
 }
 
@@ -62,27 +64,31 @@ class FlakeShellApp extends StatelessWidget {
 
   const FlakeShellApp({super.key, required this.viewId});
 
-  static ThemeData _theme(Brightness brightness) => ThemeData(
+  static ThemeData _theme(PanelTheme panel, Brightness brightness) => ThemeData(
     colorScheme: ColorScheme.fromSeed(
-      seedColor: Colors.deepPurple,
+      seedColor: panel.seedColor,
       brightness: brightness,
+      dynamicSchemeVariant: panel.variant,
     ),
   );
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'FlakeShell Desktop Panel',
-      debugShowCheckedModeBanner: false,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      supportedLocales: AppLocalizations.supportedLocales,
-      // The system setting picks one of them.
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
-      home: WallpaperScreen(viewId: viewId),
+    return ValueListenableBuilder<PanelTheme>(
+      valueListenable: ThemeService.theme,
+      builder: (context, panel, _) => MaterialApp(
+        title: 'FlakeShell Desktop Panel',
+        debugShowCheckedModeBanner: false,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        // The system setting picks one of them.
+        theme: _theme(panel, Brightness.light),
+        darkTheme: _theme(panel, Brightness.dark),
+        home: WallpaperScreen(viewId: viewId),
+      ),
     );
   }
 }
