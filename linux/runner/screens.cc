@@ -134,3 +134,20 @@ const Screen* screens_find_by_view(int64_t view_id) {
   }
   return nullptr;
 }
+
+int64_t screens_get_primary_view_id(void) {
+  GdkDisplay* display = gdk_display_get_default();
+  GdkMonitor* primary = gdk_display_get_primary_monitor(display);
+  // Fall back to the first monitor if there is no primary one.
+  if (primary == nullptr && gdk_display_get_n_monitors(display) > 0) {
+    primary = gdk_display_get_monitor(display, 0);
+  }
+  if (primary == nullptr) return -1;
+
+  for (guint i = 0; i < s_screens->len; i++) {
+    const Screen* screen =
+        static_cast<const Screen*>(g_ptr_array_index(s_screens, i));
+    if (screen->monitor == primary) return screen->view_id;
+  }
+  return -1;
+}

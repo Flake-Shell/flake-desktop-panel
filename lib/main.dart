@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
+import 'services/desktop_icons_service.dart';
 import 'services/terminal_service.dart';
 import 'services/theme_service.dart';
 import 'services/wallpaper_service.dart';
+import 'widgets/desktop_icons.dart';
 import 'widgets/desktop_menu.dart';
 import 'widgets/wallpaper_view.dart';
 
@@ -103,20 +105,39 @@ class WallpaperScreen extends StatefulWidget {
   State<WallpaperScreen> createState() => _WallpaperScreenState();
 }
 
-class _WallpaperScreenState extends State<WallpaperScreen> {
+class _WallpaperScreenState extends State<WallpaperScreen>
+    with WidgetsBindingObserver {
   String? _wallpaperPath;
 
   /// Counts the wallpapers. Zero until the first one is known.
   int _revision = 0;
   late final StreamSubscription<WallpaperChange> _subscription;
 
+  /// Whether this is the primary screen (where desktop icons should appear).
+  bool _isPrimaryScreen = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _subscription = WallpaperService.changes
         .where((change) => change.viewId == widget.viewId)
         .listen((change) => _show(change.path));
     _load();
+    _checkPrimaryScreen();
+  }
+
+  // Also called when a monitor is added or removed.
+  @override
+  void didChangeMetrics() => _checkPrimaryScreen();
+
+  Future<void> _checkPrimaryScreen() async {
+    final primaryViewId = await DesktopIconsService.getPrimaryViewId();
+    if (mounted) {
+      setState(() {
+        _isPrimaryScreen = widget.viewId == primaryViewId;
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -147,6 +168,7 @@ class _WallpaperScreenState extends State<WallpaperScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _subscription.cancel();
     super.dispose();
   }
@@ -158,9 +180,16 @@ class _WallpaperScreenState extends State<WallpaperScreen> {
       body: DesktopMenu(
         onChangeWallpaper: _changeWallpaper,
         onOpenTerminal: _openTerminal,
-        child: _revision == 0
-            ? const SizedBox.expand()
-            : WallpaperView(wallpaperPath: _wallpaperPath, revision: _revision),
+        child: Stack(
+          children: [
+            // Wallpaper layer
+            _revision == 0
+                ? const SizedBox.expand()
+                : WallpaperView(wallpaperPath: _wallpaperPath, revision: _revision),
+            // Desktop icons only on primary screen
+            if (_isPrimaryScreen) const DesktopIcons(),
+          ],
+        ),
       ),
     );
   }
