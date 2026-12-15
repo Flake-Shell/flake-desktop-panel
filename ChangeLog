@@ -1,5 +1,10 @@
 2026-12-15  CharOfString  <root@charofstring.cc>
 
+	* Fixed building and applied the personalization manager's color
+	  scheme in the panel.
+
+2026-12-15  CharOfString  <root@charofstring.cc>
+
 	* Adapted desktop primary color generating w/ wallpaper colors.
 	  This requires flake-personalization-manager.
 
