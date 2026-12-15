@@ -19,7 +19,18 @@ static guint s_registration_id = 0;
 static GDBusNodeInfo* s_introspection_data = nullptr;
 static FlMethodChannel* s_wallpaper_channel = nullptr;
 static FlMethodChannel* s_terminal_channel = nullptr;
+static FlMethodChannel* s_theme_channel = nullptr;
 static GDBusConnection* s_connection = nullptr;
+
+// Personalization manager client state.
+#define PM_BUS_NAME "org.flake.PersonalizationManager"
+#define PM_OBJECT_PATH "/org/flake/PersonalizationManager"
+#define PM_IFACE_NAME "org.flake.PersonalizationManager"
+
+static guint s_seed_subscription = 0;
+static guint s_variant_subscription = 0;
+static gchar* s_current_seed = nullptr;
+static gchar* s_current_variant = nullptr;
 
 // The main thread also draws the frames of Flutter, so nothing in here may block
 // it: files are copied in this pool, and the file chooser is another process.
@@ -213,6 +224,10 @@ static void set_wallpaper_thread(gpointer data, gpointer user_data) {
   } else if (request->scope == WALLPAPER_SCOPE_ONLY_MONITOR) {
     remove_wallpaper_conf(request->monitor);
   }
+
+  // Request personalization manager to recompute seed from the new wallpaper.
+  request_seed_recalculation(copied);
+
   g_task_return_boolean(task, TRUE);
 }
 
@@ -458,6 +473,137 @@ static void terminal_method_call_cb(FlMethodChannel* channel,
   }
 }
 
+// --- Personalization manager client ---
+
+// Notify Dart of the current seed and variant via the theme channel.
+static void notify_dart_theme_changed(void) {
+  if (s_theme_channel == nullptr) return;
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(
+      args, "seedColor",
+      s_current_seed ? fl_value_new_string(s_current_seed) : fl_value_new_null());
+  fl_value_set_string_take(
+      args, "variant",
+      s_current_variant ? fl_value_new_string(s_current_variant)
+                        : fl_value_new_null());
+  fl_method_channel_invoke_method(s_theme_channel, "onThemeChanged", args,
+                                  nullptr, nullptr, nullptr);
+}
+
+// Handle SeedChanged(s) and VariantChanged(s) signals from personalization
+// manager. Update the cache and notify Dart.
+static void personalization_signal_cb(GDBusConnection* connection,
+                                      const gchar* sender,
+                                      const gchar* object_path,
+                                      const gchar* interface_name,
+                                      const gchar* signal_name,
+                                      GVariant* parameters,
+                                      gpointer user_data) {
+  const gchar* value = nullptr;
+  g_variant_get(parameters, "(&s)", &value);
+
+  if (g_strcmp0(signal_name, "SeedChanged") == 0) {
+    g_free(s_current_seed);
+    s_current_seed = g_strdup(value);
+  } else if (g_strcmp0(signal_name, "VariantChanged") == 0) {
+    g_free(s_current_variant);
+    s_current_variant = g_strdup(value);
+  }
+  notify_dart_theme_changed();
+}
+
+// Async callback for the initial GetSeedColor call.
+static void initial_seed_fetched(GObject* source, GAsyncResult* result,
+                                 gpointer user_data) {
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish(
+      G_DBUS_CONNECTION(source), result, &error);
+  if (error != nullptr) {
+    // Service not running or call failed — silently ignore.
+    return;
+  }
+  const gchar* seed = nullptr;
+  g_variant_get(reply, "(&s)", &seed);
+  g_free(s_current_seed);
+  s_current_seed = g_strdup(seed);
+  notify_dart_theme_changed();
+}
+
+// Async callback for the initial GetVariant call.
+static void initial_variant_fetched(GObject* source, GAsyncResult* result,
+                                    gpointer user_data) {
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GVariant) reply = g_dbus_connection_call_finish(
+      G_DBUS_CONNECTION(source), result, &error);
+  if (error != nullptr) return;
+  const gchar* variant = nullptr;
+  g_variant_get(reply, "(&s)", &variant);
+  g_free(s_current_variant);
+  s_current_variant = g_strdup(variant);
+  notify_dart_theme_changed();
+}
+
+// Subscribe to SeedChanged and VariantChanged signals, then fetch initial
+// values asynchronously. No blocking: if the service is not running, the
+// async calls fail silently and we keep the defaults.
+static void flake_dbus_subscribe_personalization(void) {
+  if (s_connection == nullptr) return;
+
+  s_seed_subscription = g_dbus_connection_signal_subscribe(
+      s_connection, PM_BUS_NAME, PM_IFACE_NAME, "SeedChanged",
+      PM_OBJECT_PATH, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+      personalization_signal_cb, nullptr, nullptr);
+
+  s_variant_subscription = g_dbus_connection_signal_subscribe(
+      s_connection, PM_BUS_NAME, PM_IFACE_NAME, "VariantChanged",
+      PM_OBJECT_PATH, nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
+      personalization_signal_cb, nullptr, nullptr);
+
+  // Fetch current values asynchronously.
+  g_dbus_connection_call(s_connection, PM_BUS_NAME, PM_OBJECT_PATH,
+                         PM_IFACE_NAME, "GetSeedColor", nullptr,
+                         G_VARIANT_TYPE("(s)"),
+                         G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr,
+                         initial_seed_fetched, nullptr);
+
+  g_dbus_connection_call(s_connection, PM_BUS_NAME, PM_OBJECT_PATH,
+                         PM_IFACE_NAME, "GetVariant", nullptr,
+                         G_VARIANT_TYPE("(s)"),
+                         G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr,
+                         initial_variant_fetched, nullptr);
+}
+
+// Ask personalization manager to recompute the seed from a wallpaper image.
+// Fire-and-forget: the result arrives via SeedChanged signal.
+static void request_seed_recalculation(const gchar* path) {
+  if (s_connection == nullptr || path == nullptr) return;
+  g_dbus_connection_call(
+      s_connection, PM_BUS_NAME, PM_OBJECT_PATH, PM_IFACE_NAME,
+      "SetWallpaper", g_variant_new("(s)", path), nullptr,
+      G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr, nullptr, nullptr);
+}
+
+// Handle Dart's getTheme method call.
+static void theme_method_call_cb(FlMethodChannel* channel,
+                                 FlMethodCall* method_call,
+                                 gpointer user_data) {
+  const gchar* name = fl_method_call_get_name(method_call);
+  if (g_strcmp0(name, "getTheme") == 0) {
+    g_autoptr(FlValue) result = fl_value_new_map();
+    fl_value_set_string_take(
+        result, "seedColor",
+        s_current_seed ? fl_value_new_string(s_current_seed)
+                       : fl_value_new_null());
+    fl_value_set_string_take(
+        result, "variant",
+        s_current_variant ? fl_value_new_string(s_current_variant)
+                          : fl_value_new_null());
+    fl_method_call_respond_success(method_call, result, nullptr);
+  } else {
+    fl_method_call_respond_not_implemented(method_call, nullptr);
+  }
+}
+
 static void set_wallpaper_cb(GObject* source, GAsyncResult* result,
                              gpointer user_data) {
   GDBusMethodInvocation* invocation = G_DBUS_METHOD_INVOCATION(user_data);
@@ -537,6 +683,9 @@ static void on_bus_acquired(GDBusConnection* connection,
     g_warning("Failed to register DBus object: %s", error->message);
     g_error_free(error);
   }
+
+  // Subscribe to personalization manager signals and fetch initial theme values
+  flake_dbus_subscribe_personalization();
 }
 
 static void on_name_acquired(GDBusConnection* connection,
@@ -567,6 +716,12 @@ void flake_dbus_init(FlBinaryMessenger* messenger) {
       messenger, "flake_desktop_panel/terminal", FL_METHOD_CODEC(terminal_codec));
   fl_method_channel_set_method_call_handler(
       s_terminal_channel, terminal_method_call_cb, nullptr, nullptr);
+
+  g_autoptr(FlStandardMethodCodec) theme_codec = fl_standard_method_codec_new();
+  s_theme_channel = fl_method_channel_new(
+      messenger, "flake_desktop_panel/theme", FL_METHOD_CODEC(theme_codec));
+  fl_method_channel_set_method_call_handler(
+      s_theme_channel, theme_method_call_cb, nullptr, nullptr);
 
   s_introspection_data = g_dbus_node_info_new_for_xml(introspection_xml,
                                                        nullptr);
