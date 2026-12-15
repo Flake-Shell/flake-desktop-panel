@@ -1,3 +1,8 @@
+2026-12-15  CharOfString  <root@charofstring.cc>
+
+	* Adapted desktop primary color generating w/ wallpaper colors.
+	  This requires flake-personalization-manager.
+
 2026-12-13  CharOfString  <root@charofstring.cc>
 
 	* bump-version: Add version bump script (pubspec.yaml, PKGBUILD,

@@ -1,3 +1,9 @@
+flake-desktop-panel (1.0.3-flake1) unstable; urgency=medium
+
+  * Adapted desktop primary color generating w/ wallpaper colors. This requires flake-personalization-manager.
+
+ -- CharOfString <root@charofstring.cc>  Tue, 15 Dec 2026 16:04:56 -0600
+
 flake-desktop-panel (1.0.2-flake2) unstable; urgency=medium
 
   * Added a terminal to the menu.
