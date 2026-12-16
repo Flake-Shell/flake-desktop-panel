@@ -606,26 +606,43 @@ class _DesktopIconsState extends State<DesktopIcons> {
   }
 
   Widget _buildIcon(DesktopIcon icon, IconPosition position) {
-    return Positioned(
+    return AnimatedPositioned(
+      key: ValueKey('cell-${icon.path}'),
       left: _padding + position.column * _cellWidth,
       top: _padding + position.row * _cellHeight,
       width: _cellWidth,
       height: _cellHeight,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
       child: Listener(
         onPointerDown: (event) => _handlePointerDown(event, icon),
         onPointerMove: (event) => _handlePointerMove(event, icon),
         onPointerUp: _handlePointerEnd,
         onPointerCancel: _handlePointerEnd,
-        child: Opacity(
+        child: AnimatedOpacity(
           opacity: _draggingPath == icon.path ? 0.35 : 1,
-          child: _DesktopIconItem(
-            key: ValueKey(icon.path),
-            icon: icon,
-            isSelected: _selectedIcon == icon,
-            onTap: () => _handleTap(icon),
-            onDoubleTap: () => _handleDoubleTap(icon),
-            onSecondaryTap: (globalPosition) =>
-                _showContextMenu(icon, globalPosition),
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0.0, end: 1.0),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, child) => Opacity(
+              opacity: value,
+              child: Transform.scale(
+                scale: 0.86 + 0.14 * value,
+                child: child,
+              ),
+            ),
+            child: _DesktopIconItem(
+              key: ValueKey(icon.path),
+              icon: icon,
+              isSelected: _selectedIcon == icon,
+              onTap: () => _handleTap(icon),
+              onDoubleTap: () => _handleDoubleTap(icon),
+              onSecondaryTap: (globalPosition) =>
+                  _showContextMenu(icon, globalPosition),
+            ),
           ),
         ),
       ),
@@ -666,8 +683,13 @@ class _DesktopIconsState extends State<DesktopIcons> {
 class _DesktopIconTile extends StatelessWidget {
   final DesktopIcon icon;
   final bool isSelected;
+  final bool isHovered;
 
-  const _DesktopIconTile({required this.icon, required this.isSelected});
+  const _DesktopIconTile({
+    required this.icon,
+    required this.isSelected,
+    this.isHovered = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -692,12 +714,18 @@ class _DesktopIconTile extends StatelessWidget {
       );
     }
 
-    return Container(
+    return AnimatedContainer(
       width: cellWidth,
       height: cellHeight,
       padding: const EdgeInsets.all(6),
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
       decoration: BoxDecoration(
-        color: isSelected ? Colors.white.withValues(alpha: 0.25) : null,
+        color: isSelected
+            ? Colors.white.withValues(alpha: 0.25)
+            : isHovered
+            ? Colors.white.withValues(alpha: 0.12)
+            : null,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -730,7 +758,7 @@ class _DesktopIconTile extends StatelessWidget {
   }
 }
 
-class _DesktopIconItem extends StatelessWidget {
+class _DesktopIconItem extends StatefulWidget {
   final DesktopIcon icon;
   final bool isSelected;
   final VoidCallback onTap;
@@ -747,12 +775,34 @@ class _DesktopIconItem extends StatelessWidget {
   });
 
   @override
+  State<_DesktopIconItem> createState() => _DesktopIconItemState();
+}
+
+class _DesktopIconItemState extends State<_DesktopIconItem> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      onDoubleTap: onDoubleTap,
-      onSecondaryTapUp: (details) => onSecondaryTap(details.globalPosition),
-      child: _DesktopIconTile(icon: icon, isSelected: isSelected),
+    final scale = widget.isSelected ? 1.04 : (_hovered ? 1.02 : 1.0);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
+        onSecondaryTapUp: (details) =>
+            widget.onSecondaryTap(details.globalPosition),
+        child: AnimatedScale(
+          scale: scale,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          child: _DesktopIconTile(
+            icon: widget.icon,
+            isSelected: widget.isSelected,
+            isHovered: _hovered,
+          ),
+        ),
+      ),
     );
   }
 }
