@@ -59,6 +59,23 @@ class DesktopFiles {
     return '$stem.zip';
   }
 
+  /// Creates a uniquely named directory in [directory].
+  static Future<String> createDirectory(
+    String directory,
+    String name,
+  ) async {
+    final path = uniquePath(directory, name);
+    await Directory(path).create();
+    return path;
+  }
+
+  /// Creates a uniquely named empty file in [directory].
+  static Future<String> createFile(String directory, String name) async {
+    final path = uniquePath(directory, name);
+    await File(path).create();
+    return path;
+  }
+
   static String _dashSafe(String name) => name.startsWith('-') ? './$name' : name;
 
   /// Renames [path] to [newName] in the same directory. Returns the new path.

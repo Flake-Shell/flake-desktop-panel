@@ -11,7 +11,9 @@ import '../services/desktop_files.dart';
 import '../services/desktop_icon_positions.dart';
 import '../services/desktop_icons_service.dart';
 import '../services/desktop_undo.dart';
+import '../services/desktop_view_settings.dart';
 import '../services/terminal_service.dart';
+import 'desktop_menu_panel.dart';
 
 enum _FileMenuAction {
   open,
@@ -43,8 +45,12 @@ class DesktopIcons extends StatefulWidget {
 class _DesktopIconsState extends State<DesktopIcons>
     with SingleTickerProviderStateMixin {
   static const double _padding = 16;
-  static const double _cellWidth = 100;
-  static const double _cellHeight = 100;
+
+  DesktopIconSize get _iconSize => DesktopViewSettings.instance.iconSize;
+  double get _cellWidth => _iconSize.cellSize;
+  double get _cellHeight => _iconSize.cellSize;
+
+  DesktopSortMode _appliedSortMode = DesktopViewSettings.instance.sortMode;
 
   List<DesktopIcon> _icons = [];
   final Set<String> _selectedPaths = {};
@@ -85,6 +91,7 @@ class _DesktopIconsState extends State<DesktopIcons>
   @override
   void initState() {
     super.initState();
+    DesktopViewSettings.instance.addListener(_handleSettingsChanged);
     DesktopIconsService.revision.addListener(_handleRevision);
     _dropSubscription = DesktopIconsService.iconDrops.listen(_handleDrop);
     _dragEndSubscription = DesktopIconsService.iconDragEnds.listen((_) {
@@ -100,6 +107,7 @@ class _DesktopIconsState extends State<DesktopIcons>
 
   @override
   void dispose() {
+    DesktopViewSettings.instance.removeListener(_handleSettingsChanged);
     DesktopIconsService.revision.removeListener(_handleRevision);
     _dropSubscription.cancel();
     _dragEndSubscription.cancel();
@@ -107,6 +115,20 @@ class _DesktopIconsState extends State<DesktopIcons>
     _marqueeCurve.dispose();
     _marqueeController.dispose();
     super.dispose();
+  }
+
+  void _handleSettingsChanged() {
+    final settings = DesktopViewSettings.instance;
+    if (settings.hiddenIcons) _selectedPaths.clear();
+    if (settings.autoArrange && _savedPositions.isNotEmpty) {
+      _savedPositions = {};
+      DesktopIconPositions.save(_savedPositions);
+    }
+    if (settings.sortMode != _appliedSortMode) {
+      _appliedSortMode = settings.sortMode;
+      _loadIcons();
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _init() async {
@@ -120,10 +142,10 @@ class _DesktopIconsState extends State<DesktopIcons>
     _loadIcons();
   }
 
-  static int _columnsFor(double width) =>
+  int _columnsFor(double width) =>
       math.max(1, ((width - _padding * 2) / _cellWidth).floor());
 
-  static int _rowsFor(double height) =>
+  int _rowsFor(double height) =>
       math.max(1, ((height - _padding * 2) / _cellHeight).floor());
 
   /// Places saved icons first, then fills the remaining cells in column order.
@@ -141,13 +163,15 @@ class _DesktopIconsState extends State<DesktopIcons>
         position.row >= 0 &&
         position.row < rows;
 
-    for (final icon in icons) {
-      final saved = _savedPositions[icon.path];
-      if (saved == null || !inBounds(saved) || occupied.contains(saved)) {
-        continue;
+    if (!DesktopViewSettings.instance.autoArrange) {
+      for (final icon in icons) {
+        final saved = _savedPositions[icon.path];
+        if (saved == null || !inBounds(saved) || occupied.contains(saved)) {
+          continue;
+        }
+        result[icon.path] = saved;
+        occupied.add(saved);
       }
-      result[icon.path] = saved;
-      occupied.add(saved);
     }
 
     final cells = <IconPosition>[
@@ -200,6 +224,7 @@ class _DesktopIconsState extends State<DesktopIcons>
   }
 
   Future<void> _moveIconTo(String path, IconPosition target) async {
+    if (DesktopViewSettings.instance.autoArrange) return;
     final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final columns = _columnsFor(box.size.width);
@@ -275,8 +300,56 @@ class _DesktopIconsState extends State<DesktopIcons>
     _savedPositions.removeWhere((path, _) => !paths.contains(path));
     _selectedPaths.retainAll(paths);
     setState(() {
-      _icons = icons;
+      _icons = _sortIcons(icons);
     });
+  }
+
+  List<DesktopIcon> _sortIcons(List<DesktopIcon> icons) {
+    final mode = DesktopViewSettings.instance.sortMode;
+    if (mode == DesktopSortMode.name) return icons;
+    final result = List<DesktopIcon>.of(icons);
+    int compareName(DesktopIcon a, DesktopIcon b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    if (mode == DesktopSortMode.size) {
+      int sizeOf(DesktopIcon icon) {
+        try {
+          return FileStat.statSync(icon.path).size;
+        } catch (_) {
+          return 0;
+        }
+      }
+
+      result.sort((a, b) {
+        final c = sizeOf(a).compareTo(sizeOf(b));
+        return c != 0 ? c : compareName(a, b);
+      });
+    } else if (mode == DesktopSortMode.type) {
+      String typeOf(DesktopIcon icon) {
+        if (DesktopFiles.isDirectory(icon.path)) return '';
+        final name = DesktopFiles.baseName(icon.path);
+        final dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
+      }
+
+      result.sort((a, b) {
+        final c = typeOf(a).compareTo(typeOf(b));
+        return c != 0 ? c : compareName(a, b);
+      });
+    } else if (mode == DesktopSortMode.modified) {
+      DateTime modifiedOf(DesktopIcon icon) {
+        try {
+          return FileStat.statSync(icon.path).modified;
+        } catch (_) {
+          return DateTime.fromMillisecondsSinceEpoch(0);
+        }
+      }
+
+      result.sort((a, b) {
+        final c = modifiedOf(a).compareTo(modifiedOf(b));
+        return c != 0 ? c : compareName(a, b);
+      });
+    }
+    return result;
   }
 
   void _handleTap(DesktopIcon icon) {
@@ -387,47 +460,25 @@ class _DesktopIconsState extends State<DesktopIcons>
     });
     final l10n = AppLocalizations.of(context);
     final isFolder = DesktopFiles.isDirectory(icon.path);
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
 
-    PopupMenuEntry<_FileMenuAction> item(
-      _FileMenuAction action,
-      IconData iconData,
-      String label,
-    ) => PopupMenuItem(
-      value: action,
-      height: 40,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(iconData, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-    );
+    Widget item(_FileMenuAction action, IconData iconData, String label) =>
+        MenuItemButton(
+          leadingIcon: Icon(iconData),
+          onPressed: () => Navigator.of(context).pop(action),
+          child: Text(label),
+        );
 
-    final action = await showMenu<_FileMenuAction>(
+    final action = await showDesktopMenu<_FileMenuAction>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
-        Offset.zero & overlay.size,
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      items: [
+      position: globalPosition,
+      children: [
         item(_FileMenuAction.open, Icons.file_open, l10n.open),
         item(
           _FileMenuAction.openWith,
           Icons.apps,
           l10n.openWithOtherApp,
         ),
-        const PopupMenuDivider(),
+        const Divider(height: 1),
         item(_FileMenuAction.cut, Icons.content_cut, l10n.cut),
         item(_FileMenuAction.copy, Icons.content_copy, l10n.copy),
         item(
@@ -435,13 +486,13 @@ class _DesktopIconsState extends State<DesktopIcons>
           Icons.drive_file_rename_outline,
           l10n.rename,
         ),
-        const PopupMenuDivider(),
+        const Divider(height: 1),
         item(
           _FileMenuAction.moveToTrash,
           Icons.delete_outline,
           l10n.moveToTrash,
         ),
-        const PopupMenuDivider(),
+        const Divider(height: 1),
         item(
           _FileMenuAction.compress,
           Icons.folder_zip,
@@ -452,9 +503,9 @@ class _DesktopIconsState extends State<DesktopIcons>
           Icons.create_new_folder_outlined,
           l10n.newFolderWithItems,
         ),
-        const PopupMenuDivider(),
+        const Divider(height: 1),
         item(_FileMenuAction.properties, Icons.info_outline, l10n.properties),
-        const PopupMenuDivider(),
+        const Divider(height: 1),
         item(
           _FileMenuAction.showInFiles,
           Icons.folder_open,
@@ -748,6 +799,9 @@ class _DesktopIconsState extends State<DesktopIcons>
 
   @override
   Widget build(BuildContext context) {
+    if (DesktopViewSettings.instance.hiddenIcons) {
+      return const SizedBox.expand();
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = _columnsFor(constraints.maxWidth);
@@ -821,9 +875,10 @@ class _DesktopIconTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const iconSize = 64.0;
-    const cellWidth = _DesktopIconsState._cellWidth;
-    const cellHeight = _DesktopIconsState._cellHeight;
+    final size = DesktopViewSettings.instance.iconSize;
+    final iconSize = size.iconSize;
+    final cellWidth = size.cellSize;
+    final cellHeight = size.cellSize;
 
     Widget iconWidget;
     if (icon.iconData != null && icon.iconData!.isNotEmpty) {
@@ -869,10 +924,10 @@ class _DesktopIconTile extends StatelessWidget {
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
-                  fontSize: 12,
-                  shadows: [
+                  fontSize: size.labelSize,
+                  shadows: const [
                     Shadow(
                       color: Colors.black87,
                       blurRadius: 4,

@@ -23,5 +23,21 @@
   "propertiesType": "種類",
   "propertiesSize": "サイズ",
   "propertiesModified": "更新日時",
-  "operationFailed": "操作に失敗しました"
+  "operationFailed": "操作に失敗しました",
+  "newDocument": "新規ドキュメント",
+  "newTextDocument": "新規テキスト ドキュメント",
+  "newMarkdownDocument": "新規 Markdown ドキュメント",
+  "sortBy": "並べ替え",
+  "sortByName": "名前",
+  "sortBySize": "サイズ",
+  "sortByType": "種類",
+  "sortByModified": "更新日時",
+  "iconSize": "アイコンサイズ",
+  "iconSizeSmall": "小さいアイコン",
+  "iconSizeMedium": "中くらいのアイコン",
+  "iconSizeLarge": "大きいアイコン",
+  "autoArrange": "自動的に整列",
+  "hideDesktopIcons": "デスクトップ アイコンを隠す",
+  "showDesktopIcons": "デスクトップ アイコンを表示",
+  "refresh": "更新"
 }

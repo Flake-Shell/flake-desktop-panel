@@ -23,5 +23,21 @@
   "propertiesType": "Type",
   "propertiesSize": "Taille",
   "propertiesModified": "Modifié",
-  "operationFailed": "L’opération a échoué"
+  "operationFailed": "L’opération a échoué",
+  "newDocument": "Nouveau document",
+  "newTextDocument": "Nouveau document texte",
+  "newMarkdownDocument": "Nouveau document Markdown",
+  "sortBy": "Trier par",
+  "sortByName": "Nom",
+  "sortBySize": "Taille",
+  "sortByType": "Type",
+  "sortByModified": "Date de modification",
+  "iconSize": "Taille des icônes",
+  "iconSizeSmall": "Petites icônes",
+  "iconSizeMedium": "Icônes moyennes",
+  "iconSizeLarge": "Grandes icônes",
+  "autoArrange": "Aligner automatiquement",
+  "hideDesktopIcons": "Masquer les icônes du bureau",
+  "showDesktopIcons": "Afficher les icônes du bureau",
+  "refresh": "Actualiser"
 }

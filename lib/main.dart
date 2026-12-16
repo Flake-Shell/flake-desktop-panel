@@ -8,6 +8,7 @@ import 'l10n/app_localizations.dart';
 import 'services/desktop_files.dart';
 import 'services/desktop_icons_service.dart';
 import 'services/desktop_undo.dart';
+import 'services/desktop_view_settings.dart';
 import 'services/terminal_service.dart';
 import 'services/theme_service.dart';
 import 'services/wallpaper_service.dart';
@@ -17,6 +18,7 @@ import 'widgets/wallpaper_view.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  DesktopViewSettings.instance.load();
   ThemeService.start();
   runWidget(const Screens());
 }
@@ -187,6 +189,48 @@ class _WallpaperScreenState extends State<WallpaperScreen>
     TerminalService.openTerminal();
   }
 
+  Future<void> _newFolder() async {
+    final l10n = AppLocalizations.of(context);
+    try {
+      final directory = await DesktopIconsService.getDesktopDir();
+      if (directory.isEmpty) return;
+      final path = await DesktopFiles.createDirectory(directory, l10n.newFolder);
+      DesktopUndo.push(() async {
+        if (DesktopFiles.exists(path)) await DesktopFiles.deleteEntity(path);
+        DesktopIconsService.refresh();
+      });
+      DesktopIconsService.refresh();
+    } catch (error) {
+      debugPrint('New folder failed: $error');
+      if (!mounted) return;
+      await _showError(_errorMessage(error));
+    }
+  }
+
+  Future<void> _newDocument(String baseName, String extension) async {
+    try {
+      final directory = await DesktopIconsService.getDesktopDir();
+      if (directory.isEmpty) return;
+      final path = await DesktopFiles.createFile(
+        directory,
+        '$baseName.$extension',
+      );
+      DesktopUndo.push(() async {
+        if (DesktopFiles.exists(path)) await DesktopFiles.deleteEntity(path);
+        DesktopIconsService.refresh();
+      });
+      DesktopIconsService.refresh();
+    } catch (error) {
+      debugPrint('New document failed: $error');
+      if (!mounted) return;
+      await _showError(_errorMessage(error));
+    }
+  }
+
+  void _refreshDesktop() {
+    DesktopIconsService.refresh();
+  }
+
   Future<void> _paste() async {
     if (!DesktopClipboard.hasItems) return;
     try {
@@ -265,6 +309,9 @@ class _WallpaperScreenState extends State<WallpaperScreen>
         onChangeWallpaper: _changeWallpaper,
         onOpenTerminal: _openTerminal,
         onPaste: _paste,
+        onNewFolder: _newFolder,
+        onNewDocument: _newDocument,
+        onRefresh: _refreshDesktop,
         focusNode: _desktopFocus,
         child: Stack(
           children: [

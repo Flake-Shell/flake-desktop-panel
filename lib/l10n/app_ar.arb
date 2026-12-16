@@ -23,5 +23,21 @@
   "propertiesType": "النوع",
   "propertiesSize": "الحجم",
   "propertiesModified": "آخر تعديل",
-  "operationFailed": "فشلت العملية"
+  "operationFailed": "فشلت العملية",
+  "newDocument": "مستند جديد",
+  "newTextDocument": "مستند نصي جديد",
+  "newMarkdownDocument": "مستند Markdown جديد",
+  "sortBy": "ترتيب حسب",
+  "sortByName": "الاسم",
+  "sortBySize": "الحجم",
+  "sortByType": "النوع",
+  "sortByModified": "وقت التعديل",
+  "iconSize": "حجم الرمز",
+  "iconSizeSmall": "رموز صغيرة",
+  "iconSizeMedium": "رموز متوسطة",
+  "iconSizeLarge": "رموز كبيرة",
+  "autoArrange": "ترتيب تلقائي",
+  "hideDesktopIcons": "إخفاء رموز سطح المكتب",
+  "showDesktopIcons": "إظهار رموز سطح المكتب",
+  "refresh": "تحديث"
 }

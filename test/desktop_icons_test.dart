@@ -10,6 +10,7 @@ import 'package:flake_desktop_panel/main.dart';
 import 'package:flake_desktop_panel/services/desktop_files.dart';
 import 'package:flake_desktop_panel/services/desktop_icon_positions.dart';
 import 'package:flake_desktop_panel/services/desktop_undo.dart';
+import 'package:flake_desktop_panel/services/desktop_view_settings.dart';
 
 const _wallpaperChannel = MethodChannel('flake_desktop_panel/wallpaper');
 const _iconsChannel = MethodChannel('flake_desktop_panel/desktop_icons');
@@ -74,9 +75,11 @@ void main() {
     DesktopClipboard.clear();
     DesktopUndo.clear();
     DesktopFiles.trashDirectory = null;
+    DesktopViewSettings.instance.reset();
     desktopDir = Directory.systemTemp.createTempSync('flake_desktop_test');
     externalDir = Directory.systemTemp.createTempSync('flake_external_test');
     DesktopIconPositions.storageDirectory = desktopDir.path;
+    DesktopViewSettings.storageDirectory = desktopDir.path;
     desktopFile = '${desktopDir.path}/test.desktop';
     File(desktopFile).writeAsStringSync('[Desktop Entry]\nType=Application\n');
     notesFile = '${desktopDir.path}/notes.txt';
@@ -142,6 +145,8 @@ void main() {
   tearDown(() {
     DesktopClipboard.clear();
     DesktopUndo.clear();
+    DesktopViewSettings.instance.reset();
+    DesktopViewSettings.storageDirectory = null;
     DesktopIconPositions.storageDirectory = null;
     if (desktopDir.existsSync()) {
       desktopDir.deleteSync(recursive: true);
@@ -673,6 +678,169 @@ void main() {
     await tester.pumpAndSettle();
     expect(colorOf('Flake Test App'), isNull);
     expect(colorOf('notes.txt'), isNull);
+  });
+
+  Future<void> openDesktopMenu(WidgetTester tester) async {
+    await tester.tapAt(const Offset(700, 500), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the desktop menu offers the new actions', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openDesktopMenu(tester);
+    for (final item in [
+      'New Folder',
+      'New Document',
+      'Sort By',
+      'Icon Size',
+      'Auto Arrange',
+      'Hide Desktop Icons',
+      'Refresh',
+      'Paste',
+      'Open in Terminal',
+      'Change wallpaper',
+    ]) {
+      expect(find.text(item), findsOneWidget, reason: item);
+    }
+  });
+
+  testWidgets('New Folder creates a folder and Ctrl+Z removes it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('New Folder'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => Directory('${desktopDir.path}/New Folder').existsSync(),
+    );
+    await _pumpUntil(tester, () => DesktopUndo.canUndo);
+    await sendCtrlZ(tester);
+    await _pumpUntil(
+      tester,
+      () => !Directory('${desktopDir.path}/New Folder').existsSync(),
+    );
+  });
+
+  testWidgets('New Document submenu creates a text file and undoes it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('New Document'));
+    await tester.pumpAndSettle();
+    expect(find.text('New Text Document'), findsOneWidget);
+    await tester.tap(find.text('New Text Document'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => File('${desktopDir.path}/New Text Document.txt').existsSync(),
+    );
+    await _pumpUntil(tester, () => DesktopUndo.canUndo);
+    await sendCtrlZ(tester);
+    await _pumpUntil(
+      tester,
+      () => !File('${desktopDir.path}/New Text Document.txt').existsSync(),
+    );
+  });
+
+  testWidgets('sorting by size reorders icons', (tester) async {
+    final small = File('${desktopDir.path}/small.txt')
+      ..writeAsStringSync('a');
+    final medium = File('${desktopDir.path}/medium.txt')
+      ..writeAsStringSync('a' * 20);
+    final large = File('${desktopDir.path}/large.txt')
+      ..writeAsStringSync('a' * 100);
+    icons = [
+      for (final file in [small, medium, large])
+        {
+          'name': DesktopFiles.baseName(file.path),
+          'iconData': null,
+          'path': file.path,
+          'isDesktopFile': false,
+        },
+    ];
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('Sort By'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Size'));
+    await tester.pumpAndSettle();
+    expect(DesktopViewSettings.instance.sortMode, DesktopSortMode.size);
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(small.path))),
+      const Offset(16, 16),
+    );
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(medium.path))),
+      const Offset(16, 116),
+    );
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(large.path))),
+      const Offset(16, 216),
+    );
+  });
+
+  testWidgets('icon size, hide icons and refresh work', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+    final notes = find.byKey(ValueKey(notesFile));
+    expect(tester.getTopLeft(notes), const Offset(16, 116));
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('Icon Size'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Large Icons'));
+    await tester.pumpAndSettle();
+    expect(DesktopViewSettings.instance.iconSize, DesktopIconSize.large);
+    expect(tester.getTopLeft(notes), const Offset(16, 140));
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('Hide Desktop Icons'));
+    await tester.pumpAndSettle();
+    expect(find.text('notes.txt'), findsNothing);
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('Show Desktop Icons'));
+    await tester.pumpAndSettle();
+    expect(find.text('notes.txt'), findsOneWidget);
+
+    final before = calls.where((call) => call.method == 'getIcons').length;
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'getIcons').length,
+      greaterThan(before),
+    );
+  });
+
+  testWidgets('auto arrange clears saved positions', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+    final notes = find.byKey(ValueKey(notesFile));
+    await dropIcon(tester, notesFile, const Offset(166, 66));
+    expect(tester.getTopLeft(notes), const Offset(116, 16));
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.text('Auto Arrange'));
+    await tester.pumpAndSettle();
+    expect(DesktopViewSettings.instance.autoArrange, isTrue);
+    expect(tester.getTopLeft(notes), const Offset(16, 116));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    final saved = await tester.runAsync(DesktopIconPositions.load);
+    expect(saved, isEmpty);
   });
 
   testWidgets('the file menu is translated', (tester) async {

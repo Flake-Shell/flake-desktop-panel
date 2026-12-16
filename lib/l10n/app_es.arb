@@ -23,5 +23,21 @@
   "propertiesType": "Tipo",
   "propertiesSize": "Tamaño",
   "propertiesModified": "Modificado",
-  "operationFailed": "La operación falló"
+  "operationFailed": "La operación falló",
+  "newDocument": "Nuevo documento",
+  "newTextDocument": "Nuevo documento de texto",
+  "newMarkdownDocument": "Nuevo documento Markdown",
+  "sortBy": "Ordenar por",
+  "sortByName": "Nombre",
+  "sortBySize": "Tamaño",
+  "sortByType": "Tipo",
+  "sortByModified": "Fecha de modificación",
+  "iconSize": "Tamaño de los iconos",
+  "iconSizeSmall": "Iconos pequeños",
+  "iconSizeMedium": "Iconos medianos",
+  "iconSizeLarge": "Iconos grandes",
+  "autoArrange": "Organizar automáticamente",
+  "hideDesktopIcons": "Ocultar los iconos del escritorio",
+  "showDesktopIcons": "Mostrar los iconos del escritorio",
+  "refresh": "Actualizar"
 }

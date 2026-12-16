@@ -23,5 +23,21 @@
   "propertiesType": "类型",
   "propertiesSize": "大小",
   "propertiesModified": "修改时间",
-  "operationFailed": "操作失败"
+  "operationFailed": "操作失败",
+  "newDocument": "新建文档",
+  "newTextDocument": "新建文本文档",
+  "newMarkdownDocument": "新建 Markdown 文档",
+  "sortBy": "排序方式",
+  "sortByName": "名称",
+  "sortBySize": "大小",
+  "sortByType": "类型",
+  "sortByModified": "修改时间",
+  "iconSize": "图标大小",
+  "iconSizeSmall": "小图标",
+  "iconSizeMedium": "中图标",
+  "iconSizeLarge": "大图标",
+  "autoArrange": "自动排列",
+  "hideDesktopIcons": "隐藏桌面图标",
+  "showDesktopIcons": "显示桌面图标",
+  "refresh": "刷新"
 }
