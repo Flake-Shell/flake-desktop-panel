@@ -1,8 +1,8 @@
 # Maintainer: CharOfString <root@charofstring.cc>
 
 pkgname=flake-desktop-panel
-pkgver=1.0.3
-pkgrel=2
+pkgver=1.0.4
+pkgrel=1
 pkgdesc='FlakeShell desktop panel — Wayland wallpaper & panel via LayerShell'
 arch=('x86_64' 'aarch64')
 url="https://github.com/Flake-Shell/flake-desktop-panel"

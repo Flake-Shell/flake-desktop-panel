@@ -1,3 +1,19 @@
+flake-desktop-panel (1.0.4-flake1) unstable; urgency=medium
+
+  * Added desktop icons on the primary screen, with native file
+	  scanning and MIME application icons.
+	* Added a persisted icon grid with drag and drop, native drag and
+	  drop to other applications, dropping onto folders, marquee
+	  selection, deletion and undo via Ctrl+Z.
+	* Added file and folder context menus, and expanded the desktop menu
+	  with new document, sort by, icon size, auto arrange, hide desktop
+	  icons and refresh.
+	* Added icon selection, movement, creation and removal animations,
+	  unified the context menu styling and added translations for the
+	  new strings.
+
+ -- CharOfString <root@charofstring.cc>  Tue, 15 Dec 2026 23:56:34 -0600
+
 flake-desktop-panel (1.0.3-flake2) unstable; urgency=medium
 
   * Fixed building and applied the personalization manager's color scheme in the panel.

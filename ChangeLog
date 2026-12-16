@@ -1,5 +1,19 @@
 2026-12-15  CharOfString  <root@charofstring.cc>
 
+	* Added desktop icons on the primary screen, with native file
+	  scanning and MIME application icons.
+	* Added a persisted icon grid with drag and drop, native drag and
+	  drop to other applications, dropping onto folders, marquee
+	  selection, deletion and undo via Ctrl+Z.
+	* Added file and folder context menus, and expanded the desktop menu
+	  with new document, sort by, icon size, auto arrange, hide desktop
+	  icons and refresh.
+	* Added icon selection, movement, creation and removal animations,
+	  unified the context menu styling and added translations for the
+	  new strings.
+
+2026-12-15  CharOfString  <root@charofstring.cc>
+
 	* Fixed building and applied the personalization manager's color
 	  scheme in the panel.
 
