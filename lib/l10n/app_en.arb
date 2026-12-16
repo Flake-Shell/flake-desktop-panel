@@ -15,5 +15,85 @@
   "images": "Images",
   "@images": {
     "description": "Name of the file type filter in the file chooser"
+  },
+  "open": "Open",
+  "@open": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "openWithOtherApp": "Open With Other Application",
+  "@openWithOtherApp": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "cut": "Cut",
+  "@cut": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "copy": "Copy",
+  "@copy": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "rename": "Rename...",
+  "@rename": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "moveToTrash": "Move to Trash",
+  "@moveToTrash": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "compressFolder": "Compress 1 folder",
+  "@compressFolder": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "compressFile": "Compress 1 file",
+  "@compressFile": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "newFolderWithItems": "New Folder with 1 item",
+  "@newFolderWithItems": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "properties": "Properties",
+  "@properties": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "showInFiles": "Show in Files",
+  "@showInFiles": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "openInTerminal": "Open in Terminal",
+  "@openInTerminal": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "paste": "Paste",
+  "@paste": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "newFolder": "New Folder",
+  "@newFolder": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesName": "Name",
+  "@propertiesName": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesLocation": "Location",
+  "@propertiesLocation": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesType": "Type",
+  "@propertiesType": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesSize": "Size",
+  "@propertiesSize": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesModified": "Modified",
+  "@propertiesModified": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "operationFailed": "Operation failed",
+  "@operationFailed": {
+    "description": "Desktop file context menu / properties dialog"
   }
 }

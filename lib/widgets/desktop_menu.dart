@@ -2,17 +2,20 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import '../services/desktop_files.dart';
 
 /// Opens the desktop context menu where [child] is right-clicked.
 class DesktopMenu extends StatefulWidget {
   final VoidCallback onChangeWallpaper;
   final VoidCallback onOpenTerminal;
+  final VoidCallback onPaste;
   final Widget child;
 
   const DesktopMenu({
     super.key,
     required this.onChangeWallpaper,
     required this.onOpenTerminal,
+    required this.onPaste,
     required this.child,
   });
 
@@ -129,6 +132,17 @@ class _DesktopMenuState extends State<DesktopMenu>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.paste),
+                          onPressed: DesktopClipboard.hasItems
+                              ? () {
+                                  _menu.close();
+                                  widget.onPaste();
+                                }
+                              : null,
+                          child: Text(AppLocalizations.of(context).paste),
+                        ),
+                        const Divider(height: 1),
                         MenuItemButton(
                           leadingIcon: const Icon(Icons.terminal),
                           onPressed: () {

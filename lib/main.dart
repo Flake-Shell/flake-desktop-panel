@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
+import 'services/desktop_files.dart';
 import 'services/desktop_icons_service.dart';
 import 'services/terminal_service.dart';
 import 'services/theme_service.dart';
@@ -166,6 +168,41 @@ class _WallpaperScreenState extends State<WallpaperScreen>
     TerminalService.openTerminal();
   }
 
+  Future<void> _paste() async {
+    if (!DesktopClipboard.hasItems) return;
+    final l10n = AppLocalizations.of(context);
+    try {
+      final directory = await DesktopIconsService.getDesktopDir();
+      if (directory.isEmpty) return;
+      await DesktopFiles.paste(
+        paths: List.of(DesktopClipboard.paths),
+        directory: directory,
+        cut: DesktopClipboard.isCut,
+      );
+      if (DesktopClipboard.isCut) DesktopClipboard.clear();
+      DesktopIconsService.refresh();
+    } catch (error) {
+      debugPrint('Paste failed: $error');
+      if (!mounted) return;
+      final message = error is FileSystemException
+          ? (error.osError?.message ?? error.message)
+          : error.toString();
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.operationFailed),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(MaterialLocalizations.of(context).okButtonLabel),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -180,6 +217,7 @@ class _WallpaperScreenState extends State<WallpaperScreen>
       body: DesktopMenu(
         onChangeWallpaper: _changeWallpaper,
         onOpenTerminal: _openTerminal,
+        onPaste: _paste,
         child: Stack(
           children: [
             // Wallpaper layer

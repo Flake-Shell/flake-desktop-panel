@@ -453,21 +453,44 @@ static void terminal_method_call_cb(FlMethodChannel* channel,
                                     gpointer user_data) {
   const gchar* name = fl_method_call_get_name(method_call);
   if (g_strcmp0(name, "openTerminal") == 0) {
-    // Get the localized desktop directory (e.g., ~/Desktop or ~/桌面)
-    const gchar* desktop = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
-    if (desktop == nullptr) {
-      desktop = g_get_home_dir();
+    const gchar* directory = nullptr;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* dir_value = fl_value_lookup_string(args, "directory");
+      if (dir_value != nullptr &&
+          fl_value_get_type(dir_value) == FL_VALUE_TYPE_STRING) {
+        directory = fl_value_get_string(dir_value);
+      }
     }
-    gchar* argv[] = {(gchar*) "x-terminal-emulator", nullptr};
+    if (directory == nullptr ||
+        !g_file_test(directory, G_FILE_TEST_IS_DIR)) {
+      // Get the localized desktop directory (e.g., ~/Desktop or ~/桌面)
+      directory = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);
+      if (directory == nullptr) {
+        directory = g_get_home_dir();
+      }
+    }
+    const gchar* const terminals[] = {
+        "x-terminal-emulator", "deepin-terminal", "gnome-terminal",
+        "konsole", "xfce4-terminal", "alacritty", "kitty", "foot",
+        "xterm", nullptr};
+    gboolean ok = FALSE;
     g_autoptr(GError) error = nullptr;
-    gboolean ok = g_spawn_async(desktop, argv, nullptr,
-                                G_SPAWN_SEARCH_PATH, nullptr, nullptr,
-                                nullptr, &error);
+    for (const gchar* const* terminal = terminals; *terminal != nullptr;
+         terminal++) {
+      gchar* argv[] = {(gchar*)*terminal, nullptr};
+      g_clear_error(&error);
+      ok = g_spawn_async(directory, argv, nullptr, G_SPAWN_SEARCH_PATH,
+                         nullptr, nullptr, nullptr, &error);
+      if (ok) break;
+    }
     if (ok) {
       fl_method_call_respond_success(method_call, nullptr, nullptr);
     } else {
-      fl_method_call_respond_error(method_call, "terminal", error->message,
-                                   nullptr, nullptr);
+      fl_method_call_respond_error(
+          method_call, "terminal",
+          error != nullptr ? error->message : "No terminal emulator found",
+          nullptr, nullptr);
     }
   } else {
     fl_method_call_respond_not_implemented(method_call, nullptr);

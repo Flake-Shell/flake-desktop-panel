@@ -1,13 +1,17 @@
+import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:flake_desktop_panel/main.dart';
+import 'package:flake_desktop_panel/services/desktop_files.dart';
 
 const _wallpaperChannel = MethodChannel('flake_desktop_panel/wallpaper');
 const _iconsChannel = MethodChannel('flake_desktop_panel/desktop_icons');
+const _terminalChannel = MethodChannel('flake_desktop_panel/terminal');
 
 // A 1x1 PNG.
 final _png = Uint8List.fromList([
@@ -38,36 +42,107 @@ class _FakeView extends TestFlutterView {
   void updateSemantics(SemanticsUpdate update) {}
 }
 
+Future<void> _pumpUntil(WidgetTester tester, bool Function() condition) async {
+  for (var i = 0; i < 300; i++) {
+    await tester.pump();
+    if (condition()) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  fail('Timed out waiting for condition');
+}
+
 void main() {
   int primaryViewId = 1;
   final calls = <MethodCall>[];
-  final icons = [
-    {
-      'name': 'Flake Test App',
-      'iconData': _png,
-      'path': '/home/user/Desktop/test.desktop',
-      'isDesktopFile': true,
-    },
-    {
-      'name': 'notes.txt',
-      'iconData': null,
-      'path': '/home/user/Desktop/notes.txt',
-      'isDesktopFile': false,
-    },
-  ];
+  late Directory desktopDir;
+  late String desktopFile;
+  late String notesFile;
+  late String folderPath;
+  late List<Map<String, dynamic>> icons;
 
   setUp(() {
     calls.clear();
     primaryViewId = 1;
+    DesktopClipboard.clear();
+    desktopDir = Directory.systemTemp.createTempSync('flake_desktop_test');
+    desktopFile = '${desktopDir.path}/test.desktop';
+    File(desktopFile).writeAsStringSync('[Desktop Entry]\nType=Application\n');
+    notesFile = '${desktopDir.path}/notes.txt';
+    File(notesFile).writeAsStringSync('hello');
+    folderPath = '${desktopDir.path}/folder';
+    Directory(folderPath).createSync();
+    icons = [
+      {
+        'name': 'Flake Test App',
+        'iconData': _png,
+        'path': desktopFile,
+        'isDesktopFile': true,
+      },
+      {
+        'name': 'notes.txt',
+        'iconData': null,
+        'path': notesFile,
+        'isDesktopFile': false,
+      },
+      {
+        'name': 'folder',
+        'iconData': null,
+        'path': folderPath,
+        'isDesktopFile': false,
+      },
+    ];
+
     TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
       ..setMockMethodCallHandler(_wallpaperChannel, (call) async => null)
+      ..setMockMethodCallHandler(_terminalChannel, (call) async {
+        calls.add(call);
+        return null;
+      })
       ..setMockMethodCallHandler(_iconsChannel, (call) async {
         calls.add(call);
-        if (call.method == 'getPrimaryViewId') return primaryViewId;
-        if (call.method == 'getIcons') return icons;
-        return null;
+        switch (call.method) {
+          case 'getPrimaryViewId':
+            return primaryViewId;
+          case 'getIcons':
+            return icons;
+          case 'getDesktopDir':
+            return desktopDir.path;
+          case 'getApps':
+            return [
+              {'id': 'editor.desktop', 'name': 'Editor'},
+              {'id': 'viewer.desktop', 'name': 'Viewer'},
+            ];
+          case 'properties':
+            return {
+              'name': 'notes.txt',
+              'type': 'plain text document',
+              'isDirectory': false,
+              'size': 1024,
+              'modified':
+                  DateTime(2026, 12, 15, 10, 30).millisecondsSinceEpoch ~/ 1000,
+            };
+          default:
+            return null;
+        }
       });
   });
+
+  tearDown(() {
+    DesktopClipboard.clear();
+    if (desktopDir.existsSync()) {
+      desktopDir.deleteSync(recursive: true);
+    }
+  });
+
+  Future<void> openMenu(WidgetTester tester, String iconName) async {
+    await tester.tap(find.text(iconName), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('desktop icons show only on the primary screen', (tester) async {
     await tester.pumpWidget(
@@ -122,7 +197,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       calls.where((call) => call.method == 'launchApp').single.arguments,
-      {'path': '/home/user/Desktop/test.desktop'},
+      {'path': desktopFile},
     );
 
     await tester.tap(find.text('notes.txt'));
@@ -131,7 +206,240 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       calls.where((call) => call.method == 'openFile').single.arguments,
-      {'path': '/home/user/Desktop/notes.txt'},
+      {'path': notesFile},
     );
+  });
+
+  testWidgets('right-clicking a file or folder opens its menu', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'notes.txt');
+    for (final item in [
+      'Open',
+      'Open With Other Application',
+      'Cut',
+      'Copy',
+      'Rename...',
+      'Move to Trash',
+      'Compress 1 file',
+      'New Folder with 1 item',
+      'Properties',
+      'Show in Files',
+      'Open in Terminal',
+    ]) {
+      expect(find.text(item), findsOneWidget, reason: item);
+    }
+    expect(find.text('Change wallpaper'), findsNothing);
+
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'folder');
+    expect(find.text('Compress 1 folder'), findsOneWidget);
+  });
+
+  testWidgets('the open and open with actions', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'openFile').single.arguments,
+      {'path': notesFile},
+    );
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Open With Other Application'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Editor'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'getApps').single.arguments,
+      {'path': notesFile},
+    );
+    expect(
+      calls.where((call) => call.method == 'openWith').single.arguments,
+      {'path': notesFile, 'appId': 'editor.desktop'},
+    );
+  });
+
+  testWidgets('show in files and open in terminal', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Show in Files'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'openFile').single.arguments,
+      {'path': desktopDir.path},
+    );
+
+    await openMenu(tester, 'folder');
+    await tester.tap(find.text('Open in Terminal'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'openTerminal').last.arguments,
+      {'directory': folderPath},
+    );
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Open in Terminal'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'openTerminal').last.arguments,
+      {'directory': desktopDir.path},
+    );
+  });
+
+  testWidgets('rename renames the file', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Rename...'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'renamed.txt');
+    await tester.tap(find.widgetWithText(FilledButton, 'Rename...'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => File('${desktopDir.path}/renamed.txt').existsSync(),
+    );
+    expect(File(notesFile).existsSync(), isFalse);
+  });
+
+  testWidgets('new folder with item moves the item into the new folder', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'folder');
+    await tester.tap(find.text('New Folder with 1 item'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => Directory('${desktopDir.path}/New Folder/folder').existsSync(),
+    );
+    expect(
+      Directory('${desktopDir.path}/New Folder/folder').existsSync(),
+      isTrue,
+    );
+    expect(Directory(folderPath).existsSync(), isFalse);
+  });
+
+  testWidgets('compress creates a zip archive', (tester) async {
+    if (Process.runSync('zip', ['-v']).exitCode != 0) return;
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'folder');
+    await tester.tap(find.text('Compress 1 folder'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => File('${desktopDir.path}/folder.zip').existsSync(),
+    );
+  });
+
+  testWidgets('move to trash and properties', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final before = calls.where((call) => call.method == 'getIcons').length;
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Move to Trash'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'trash').single.arguments,
+      {'path': notesFile},
+    );
+    expect(
+      calls.where((call) => call.method == 'getIcons').length,
+      greaterThan(before),
+    );
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Properties'));
+    await tester.pumpAndSettle();
+    expect(
+      calls.where((call) => call.method == 'properties').single.arguments,
+      {'path': notesFile},
+    );
+    expect(find.text('plain text document'), findsOneWidget);
+    expect(find.text('1.0 KB'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('copy and cut paste through the desktop menu', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    // Nothing to paste yet.
+    await tester.tapAt(const Offset(700, 500), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<MenuItemButton>(
+            find.widgetWithText(MenuItemButton, 'Paste'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Copy'));
+    await tester.pumpAndSettle();
+    expect(DesktopClipboard.paths, [notesFile]);
+
+    await tester.tapAt(const Offset(700, 500), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => File('${desktopDir.path}/notes (1).txt').existsSync(),
+    );
+    expect(File(notesFile).existsSync(), isTrue);
+
+    await openMenu(tester, 'notes.txt');
+    await tester.tap(find.text('Cut'));
+    await tester.pumpAndSettle();
+    expect(DesktopClipboard.isCut, isTrue);
+
+    await tester.tapAt(const Offset(700, 500), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () =>
+          File('${desktopDir.path}/notes (2).txt').existsSync() &&
+          !DesktopClipboard.hasItems,
+    );
+    expect(File(notesFile).existsSync(), isFalse);
+    expect(DesktopClipboard.hasItems, isFalse);
+  });
+
+  testWidgets('the file menu is translated', (tester) async {
+    tester.platformDispatcher.localesTestValue = [const Locale('zh', 'CN')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openMenu(tester, 'notes.txt');
+    expect(find.text('打开'), findsOneWidget);
+    expect(find.text('剪切'), findsOneWidget);
+    expect(find.text('重命名...'), findsOneWidget);
+    expect(find.text('属性'), findsOneWidget);
   });
 }
