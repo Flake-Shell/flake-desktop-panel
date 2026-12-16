@@ -9,6 +9,7 @@ typedef struct {
   GdkMonitor* monitor;
   gchar* name;  // Of the connector, such as "DP-1".
   GtkWidget* window;
+  FlView* view;
   int64_t view_id;
 } Screen;
 

@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+typedef IconDrop = ({String path, double x, double y});
+typedef ExternalDrop = ({List<String> paths, bool cut});
 
 class DesktopIcon {
   final String name;
@@ -71,7 +76,83 @@ class DesktopIconsService {
   /// Bumped whenever the desktop directory changes, so the icons reload.
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
+  static final StreamController<IconDrop> _iconDrops =
+      StreamController<IconDrop>.broadcast();
+  static final StreamController<void> _iconDragEnds =
+      StreamController<void>.broadcast();
+  static final StreamController<ExternalDrop> _externalDrops =
+      StreamController<ExternalDrop>.broadcast();
+  static bool _handlerSet = false;
+
   static void refresh() => revision.value++;
+
+  static void _ensureHandler() {
+    if (_handlerSet) return;
+    _handlerSet = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onIconDropped') {
+        final args = call.arguments as Map;
+        _iconDrops.add((
+          path: args['path'] as String,
+          x: (args['x'] as num).toDouble(),
+          y: (args['y'] as num).toDouble(),
+        ));
+      } else if (call.method == 'onIconDragEnd') {
+        _iconDragEnds.add(null);
+      } else if (call.method == 'onExternalDrop') {
+        final args = call.arguments as Map;
+        _externalDrops.add((
+          paths: (args['paths'] as List).map((e) => e as String).toList(),
+          cut: args['cut'] as bool,
+        ));
+      }
+    });
+  }
+
+  /// Drops of a desktop icon on the desktop surface, with the drop position
+  /// relative to the screen.
+  static Stream<IconDrop> get iconDrops {
+    _ensureHandler();
+    return _iconDrops.stream;
+  }
+
+  /// Emits when a native drag of a desktop icon ends.
+  static Stream<void> get iconDragEnds {
+    _ensureHandler();
+    return _iconDragEnds.stream;
+  }
+
+  /// Files dropped onto the desktop from another application.
+  static Stream<ExternalDrop> get externalDrops {
+    _ensureHandler();
+    return _externalDrops.stream;
+  }
+
+  /// Starts a native drag-and-drop operation carrying [path] at [x], [y].
+  static Future<bool> startIconDrag(String path, double x, double y) async {
+    try {
+      final result = await _channel.invokeMethod('startIconDrag', {
+        'path': path,
+        'x': x,
+        'y': y,
+      });
+      return result == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Tells the native side which view shows the icons, so that it can run
+  /// native drag-and-drop operations from it.
+  static Future<void> setIconLayout(int viewId) async {
+    try {
+      await _channel.invokeMethod('setIconLayout', {'viewId': viewId});
+    } on MissingPluginException {
+      // Not available in widget tests.
+    }
+  }
 
   static Future<List<DesktopIcon>> getIcons() async {
     final List<dynamic>? result = await _channel.invokeMethod('getIcons');

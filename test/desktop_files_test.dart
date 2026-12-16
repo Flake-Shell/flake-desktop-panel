@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flake_desktop_panel/services/desktop_files.dart';
+import 'package:flake_desktop_panel/services/desktop_icon_positions.dart';
 
 void main() {
   late Directory temp;
@@ -11,6 +12,7 @@ void main() {
   });
 
   tearDown(() {
+    DesktopFiles.trashDirectory = null;
     if (temp.existsSync()) temp.deleteSync(recursive: true);
   });
 
@@ -93,25 +95,83 @@ void main() {
       directory: dest.path,
       cut: true,
     );
-    expect(result, ['${dest.path}/a.txt']);
+    expect(result, [(from: file.path, to: '${dest.path}/a.txt')]);
     expect(File('${dest.path}/a.txt').existsSync(), isTrue);
     expect(file.existsSync(), isFalse);
+  });
+
+  test('undoPaste restores moved files and deletes copied files', () async {
+    final src = Directory('${temp.path}/src')..createSync();
+    final file = File('${src.path}/a.txt')..writeAsStringSync('a');
+    final dest = Directory('${temp.path}/dest')..createSync();
+
+    final copyMoves = await DesktopFiles.paste(
+      paths: [file.path],
+      directory: dest.path,
+      cut: false,
+    );
+    await DesktopFiles.undoPaste(copyMoves, cut: false);
+    expect(File('${dest.path}/a.txt').existsSync(), isFalse);
+    expect(file.existsSync(), isTrue);
+
+    final moveMoves = await DesktopFiles.paste(
+      paths: [file.path],
+      directory: dest.path,
+      cut: true,
+    );
+    await DesktopFiles.undoPaste(moveMoves, cut: true);
+    expect(File('${dest.path}/a.txt').existsSync(), isFalse);
+    expect(File('${src.path}/a.txt').readAsStringSync(), 'a');
   });
 
   test('newFolderWithItems creates a unique folder and moves items in it', () async {
     final item = File('${temp.path}/a.txt')..writeAsStringSync('x');
     Directory('${temp.path}/New Folder').createSync();
-    final folder = await DesktopFiles.newFolderWithItems(
+    final result = await DesktopFiles.newFolderWithItems(
       directory: temp.path,
       folderName: 'New Folder',
       itemPaths: [item.path],
     );
-    expect(folder, '${temp.path}/New Folder (1)');
+    expect(result.folder, '${temp.path}/New Folder (1)');
     expect(
       File('${temp.path}/New Folder (1)/a.txt').existsSync(),
       isTrue,
     );
     expect(item.existsSync(), isFalse);
+  });
+
+  test('undoNewFolderWithItems moves the items back and removes the folder', () async {
+    final item = File('${temp.path}/a.txt')..writeAsStringSync('x');
+    final result = await DesktopFiles.newFolderWithItems(
+      directory: temp.path,
+      folderName: 'New Folder',
+      itemPaths: [item.path],
+    );
+    await DesktopFiles.undoNewFolderWithItems(result.folder, result.moves);
+    expect(File('${temp.path}/a.txt').existsSync(), isTrue);
+    expect(Directory(result.folder).existsSync(), isFalse);
+  });
+
+  test('restoreFromTrash restores the trashed file', () async {
+    DesktopFiles.trashDirectory = '${temp.path}/Trash';
+    Directory('${temp.path}/Trash/info').createSync(recursive: true);
+    Directory('${temp.path}/Trash/files').createSync(recursive: true);
+    final original = '${temp.path}/notes.txt';
+    File('${temp.path}/Trash/files/notes.txt').writeAsStringSync('trashed');
+    File('${temp.path}/Trash/info/notes.txt.trashinfo').writeAsStringSync(
+      '[Trash Info]\n'
+      'Path=${Uri.encodeComponent(original)}\n'
+      'DeletionDate=2026-12-15T18:00:00\n',
+    );
+
+    await DesktopFiles.restoreFromTrash(original);
+
+    expect(File(original).readAsStringSync(), 'trashed');
+    expect(File('${temp.path}/Trash/files/notes.txt').existsSync(), isFalse);
+    expect(
+      File('${temp.path}/Trash/info/notes.txt.trashinfo').existsSync(),
+      isFalse,
+    );
   });
 
   test('archiveNameFor strips the file extension and keeps folder name', () {
@@ -123,5 +183,25 @@ void main() {
       DesktopFiles.archiveNameFor('/x/photos', isDirectory: true),
       'photos.zip',
     );
+  });
+
+  test('icon positions are saved and loaded', () async {
+    DesktopIconPositions.storageDirectory = temp.path;
+    addTearDown(() => DesktopIconPositions.storageDirectory = null);
+    await DesktopIconPositions.save({
+      '/a': (column: 1, row: 2),
+      '/b': (column: 0, row: 0),
+    });
+    expect(await DesktopIconPositions.load(), {
+      '/a': (column: 1, row: 2),
+      '/b': (column: 0, row: 0),
+    });
+  });
+
+  test('an invalid icon positions file is ignored', () async {
+    DesktopIconPositions.storageDirectory = temp.path;
+    addTearDown(() => DesktopIconPositions.storageDirectory = null);
+    File('${temp.path}/icon_positions.json').writeAsStringSync('{bad');
+    expect(await DesktopIconPositions.load(), isEmpty);
   });
 }

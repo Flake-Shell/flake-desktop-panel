@@ -9,6 +9,7 @@ class DesktopMenu extends StatefulWidget {
   final VoidCallback onChangeWallpaper;
   final VoidCallback onOpenTerminal;
   final VoidCallback onPaste;
+  final FocusNode? focusNode;
   final Widget child;
 
   const DesktopMenu({
@@ -16,6 +17,7 @@ class DesktopMenu extends StatefulWidget {
     required this.onChangeWallpaper,
     required this.onOpenTerminal,
     required this.onPaste,
+    this.focusNode,
     required this.child,
   });
 
@@ -26,7 +28,8 @@ class DesktopMenu extends StatefulWidget {
 class _DesktopMenuState extends State<DesktopMenu>
     with SingleTickerProviderStateMixin {
   final _menu = MenuController();
-  final _focus = FocusNode();
+  final _internalFocus = FocusNode();
+  FocusNode get _focus => widget.focusNode ?? _internalFocus;
   late final AppLifecycleListener _lifecycle;
 
   // MenuAnchor can animate too, but its 500 ms are fixed.
@@ -51,7 +54,7 @@ class _DesktopMenuState extends State<DesktopMenu>
   @override
   void dispose() {
     _lifecycle.dispose();
-    _focus.dispose();
+    if (widget.focusNode == null) _internalFocus.dispose();
     _expansion.dispose();
     _animation.dispose();
     super.dispose();
@@ -89,12 +92,15 @@ class _DesktopMenuState extends State<DesktopMenu>
           onOpenRequested: _handleOpen,
           onCloseRequested: _handleClose,
           overlayBuilder: _buildMenu,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _menu.close,
-            onSecondaryTapUp: (details) =>
-                _menu.open(position: details.localPosition),
-            child: widget.child,
+          child: Listener(
+            onPointerDown: (_) => _focus.requestFocus(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _menu.close,
+              onSecondaryTapUp: (details) =>
+                  _menu.open(position: details.localPosition),
+              child: widget.child,
+            ),
           ),
         ),
       ),

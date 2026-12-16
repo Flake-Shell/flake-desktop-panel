@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
 import 'services/desktop_files.dart';
 import 'services/desktop_icons_service.dart';
+import 'services/desktop_undo.dart';
 import 'services/terminal_service.dart';
 import 'services/theme_service.dart';
 import 'services/wallpaper_service.dart';
@@ -117,16 +119,33 @@ class _WallpaperScreenState extends State<WallpaperScreen>
 
   /// Whether this is the primary screen (where desktop icons should appear).
   bool _isPrimaryScreen = false;
+  final FocusNode _desktopFocus = FocusNode();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _subscription = WallpaperService.changes
         .where((change) => change.viewId == widget.viewId)
         .listen((change) => _show(change.path));
     _load();
     _checkPrimaryScreen();
+  }
+
+  bool _handleKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent || !_isPrimaryScreen) return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (!keyboard.isControlPressed ||
+        event.logicalKey != LogicalKeyboardKey.keyZ) {
+      return false;
+    }
+    // Leave Ctrl+Z to dialogs and text fields.
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus?.context?.widget is EditableText) return false;
+    _undo();
+    return true;
   }
 
   // Also called when a monitor is added or removed.
@@ -170,42 +189,70 @@ class _WallpaperScreenState extends State<WallpaperScreen>
 
   Future<void> _paste() async {
     if (!DesktopClipboard.hasItems) return;
-    final l10n = AppLocalizations.of(context);
     try {
       final directory = await DesktopIconsService.getDesktopDir();
       if (directory.isEmpty) return;
-      await DesktopFiles.paste(
+      final cut = DesktopClipboard.isCut;
+      final moves = await DesktopFiles.paste(
         paths: List.of(DesktopClipboard.paths),
         directory: directory,
-        cut: DesktopClipboard.isCut,
+        cut: cut,
       );
-      if (DesktopClipboard.isCut) DesktopClipboard.clear();
+      if (moves.isNotEmpty) {
+        DesktopUndo.push(() async {
+          await DesktopFiles.undoPaste(moves, cut: cut);
+          DesktopIconsService.refresh();
+        });
+      }
+      if (cut) DesktopClipboard.clear();
       DesktopIconsService.refresh();
     } catch (error) {
       debugPrint('Paste failed: $error');
       if (!mounted) return;
-      final message = error is FileSystemException
-          ? (error.osError?.message ?? error.message)
-          : error.toString();
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(l10n.operationFailed),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(MaterialLocalizations.of(context).okButtonLabel),
-            ),
-          ],
-        ),
-      );
+      await _showError(_errorMessage(error));
     }
+  }
+
+  Future<void> _undo() async {
+    if (!DesktopUndo.canUndo) return;
+    try {
+      await DesktopUndo.undo();
+    } catch (error) {
+      debugPrint('Undo failed: $error');
+      if (!mounted) return;
+      await _showError(_errorMessage(error));
+    }
+  }
+
+  String _errorMessage(Object error) {
+    if (error is FileSystemException) {
+      return error.osError?.message ?? error.message;
+    }
+    return error.toString();
+  }
+
+  Future<void> _showError(String message) {
+    final l10n = AppLocalizations.of(context);
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l10n.operationFailed),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(MaterialLocalizations.of(context).okButtonLabel),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _desktopFocus.dispose();
     _subscription.cancel();
     super.dispose();
   }
@@ -218,6 +265,7 @@ class _WallpaperScreenState extends State<WallpaperScreen>
         onChangeWallpaper: _changeWallpaper,
         onOpenTerminal: _openTerminal,
         onPaste: _paste,
+        focusNode: _desktopFocus,
         child: Stack(
           children: [
             // Wallpaper layer
@@ -225,7 +273,8 @@ class _WallpaperScreenState extends State<WallpaperScreen>
                 ? const SizedBox.expand()
                 : WallpaperView(wallpaperPath: _wallpaperPath, revision: _revision),
             // Desktop icons only on primary screen
-            if (_isPrimaryScreen) const DesktopIcons(),
+            if (_isPrimaryScreen)
+              DesktopIcons(viewId: widget.viewId, focusNode: _desktopFocus),
           ],
         ),
       ),

@@ -61,6 +61,7 @@ static Screen* screen_new(GdkMonitor* monitor, const gchar* name) {
   screen->monitor = GDK_MONITOR(g_object_ref(monitor));
   screen->name = g_strdup(name);
   screen->window = GTK_WIDGET(g_object_ref(window));
+  screen->view = view;
   screen->view_id = fl_view_get_id(view);
   return screen;
 }

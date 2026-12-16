@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../services/desktop_files.dart';
+import '../services/desktop_icon_positions.dart';
 import '../services/desktop_icons_service.dart';
+import '../services/desktop_undo.dart';
 import '../services/terminal_service.dart';
 
 enum _FileMenuAction {
@@ -24,7 +28,13 @@ enum _FileMenuAction {
 }
 
 class DesktopIcons extends StatefulWidget {
-  const DesktopIcons({super.key});
+  /// The view that shows the icons.
+  final int viewId;
+
+  /// The desktop focus, restored after dialogs close so shortcuts keep working.
+  final FocusNode? focusNode;
+
+  const DesktopIcons({super.key, required this.viewId, this.focusNode});
 
   @override
   State<DesktopIcons> createState() => _DesktopIconsState();
@@ -37,27 +47,208 @@ class _DesktopIconsState extends State<DesktopIcons> {
 
   List<DesktopIcon> _icons = [];
   DesktopIcon? _selectedIcon;
+  final _gridKey = GlobalKey();
+  Map<String, IconPosition> _savedPositions = {};
+  late final StreamSubscription<IconDrop> _dropSubscription;
+  late final StreamSubscription<void> _dragEndSubscription;
+  late final StreamSubscription<ExternalDrop> _externalDropSubscription;
+  bool _reportedView = false;
+
+  String? _draggingPath;
+  int? _dragPointer;
+  String? _dragPath;
+  Offset? _dragStart;
+  bool _dragStarted = false;
 
   @override
   void initState() {
     super.initState();
     DesktopIconsService.revision.addListener(_handleRevision);
-    _loadIcons();
+    _dropSubscription = DesktopIconsService.iconDrops.listen(_handleDrop);
+    _dragEndSubscription = DesktopIconsService.iconDragEnds.listen((_) {
+      if (!mounted) return;
+      setState(() => _draggingPath = null);
+      // A move to another application removes the file from the desktop.
+      _loadIcons();
+    });
+    _externalDropSubscription =
+        DesktopIconsService.externalDrops.listen(_handleExternalDrop);
+    _init();
   }
 
   @override
   void dispose() {
     DesktopIconsService.revision.removeListener(_handleRevision);
+    _dropSubscription.cancel();
+    _dragEndSubscription.cancel();
+    _externalDropSubscription.cancel();
     super.dispose();
+  }
+
+  Future<void> _init() async {
+    final positions = await DesktopIconPositions.load();
+    if (!mounted) return;
+    _savedPositions = positions;
+    await _loadIcons();
   }
 
   void _handleRevision() {
     _loadIcons();
   }
 
+  static int _columnsFor(double width) =>
+      math.max(1, ((width - _padding * 2) / _cellWidth).floor());
+
+  static int _rowsFor(double height) =>
+      math.max(1, ((height - _padding * 2) / _cellHeight).floor());
+
+  /// Places saved icons first, then fills the remaining cells in column order.
+  Map<String, IconPosition> _resolvePositions(
+    List<DesktopIcon> icons,
+    int columns,
+    int rows,
+  ) {
+    final result = <String, IconPosition>{};
+    final occupied = <IconPosition>{};
+
+    bool inBounds(IconPosition position) =>
+        position.column >= 0 &&
+        position.column < columns &&
+        position.row >= 0 &&
+        position.row < rows;
+
+    for (final icon in icons) {
+      final saved = _savedPositions[icon.path];
+      if (saved == null || !inBounds(saved) || occupied.contains(saved)) {
+        continue;
+      }
+      result[icon.path] = saved;
+      occupied.add(saved);
+    }
+
+    final cells = <IconPosition>[
+      for (var column = 0; column < columns; column++)
+        for (var row = 0; row < rows; row++) (column: column, row: row),
+    ];
+    var cellIndex = 0;
+    var overflow = 0;
+    for (final icon in icons) {
+      if (result.containsKey(icon.path)) continue;
+      while (cellIndex < cells.length && occupied.contains(cells[cellIndex])) {
+        cellIndex++;
+      }
+      if (cellIndex < cells.length) {
+        final position = cells[cellIndex++];
+        result[icon.path] = position;
+        occupied.add(position);
+      } else {
+        // More icons than the screen holds: continue in extra columns.
+        final position = (
+          column: columns + overflow ~/ rows,
+          row: overflow % rows,
+        );
+        overflow++;
+        result[icon.path] = position;
+        occupied.add(position);
+      }
+    }
+    return result;
+  }
+
+  Future<void> _savePositions() async {
+    await DesktopIconPositions.save(_savedPositions);
+  }
+
+  void _handleDrop(IconDrop drop) {
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final columns = _columnsFor(box.size.width);
+    final rows = _rowsFor(box.size.height);
+    final column = math.min(
+      columns - 1,
+      math.max(0, ((drop.x - _padding) / _cellWidth).floor()),
+    );
+    final row = math.min(
+      rows - 1,
+      math.max(0, ((drop.y - _padding) / _cellHeight).floor()),
+    );
+    _moveIconTo(drop.path, (column: column, row: row));
+  }
+
+  Future<void> _moveIconTo(String path, IconPosition target) async {
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final columns = _columnsFor(box.size.width);
+    final rows = _rowsFor(box.size.height);
+    final positions = _resolvePositions(_icons, columns, rows);
+    final current = positions[path];
+    if (current == null || current == target) return;
+
+    DesktopIcon? occupant;
+    for (final other in _icons) {
+      if (other.path == path) continue;
+      if (positions[other.path] == target) {
+        occupant = other;
+        break;
+      }
+    }
+
+    final previous = Map<String, IconPosition>.of(_savedPositions);
+    setState(() {
+      if (occupant != null) {
+        _savedPositions[occupant.path] = current;
+      }
+      _savedPositions[path] = target;
+    });
+    await _savePositions();
+    DesktopUndo.push(() async {
+      if (!mounted) return;
+      setState(() => _savedPositions = Map<String, IconPosition>.of(previous));
+      await DesktopIconPositions.save(_savedPositions);
+    });
+  }
+
+  String _errorMessage(Object error) {
+    if (error is PlatformException) return error.message ?? error.code;
+    if (error is FileSystemException) {
+      return error.osError?.message ?? error.message;
+    }
+    return error.toString();
+  }
+
+  void _registerUndoPaste(List<FileMove> moves, {required bool cut}) {
+    DesktopUndo.push(() async {
+      await DesktopFiles.undoPaste(moves, cut: cut);
+      DesktopIconsService.refresh();
+    });
+  }
+
+  Future<void> _handleExternalDrop(ExternalDrop drop) async {
+    final directory = await DesktopIconsService.getDesktopDir();
+    if (!mounted || directory.isEmpty || drop.paths.isEmpty) return;
+    try {
+      final moves = await DesktopFiles.paste(
+        paths: drop.paths,
+        directory: directory,
+        cut: drop.cut,
+      );
+      if (moves.isNotEmpty) {
+        _registerUndoPaste(moves, cut: drop.cut);
+      }
+      DesktopIconsService.refresh();
+    } catch (error) {
+      debugPrint('External drop failed: $error');
+      if (mounted) {
+        await _showError(_errorMessage(error));
+      }
+    }
+  }
+
   Future<void> _loadIcons() async {
     final icons = await DesktopIconsService.getIcons();
     if (!mounted) return;
+    final paths = icons.map((icon) => icon.path).toSet();
+    _savedPositions.removeWhere((path, _) => !paths.contains(path));
     final selectedPath = _selectedIcon?.path;
     DesktopIcon? selected;
     if (selectedPath != null) {
@@ -180,7 +371,11 @@ class _DesktopIconsState extends State<DesktopIcons> {
         ),
       ],
     );
-    if (!mounted || action == null) return;
+    if (!mounted) return;
+    if (action == null) {
+      widget.focusNode?.requestFocus();
+      return;
+    }
     await _runAction(action, icon, isFolder);
   }
 
@@ -208,11 +403,22 @@ class _DesktopIconsState extends State<DesktopIcons> {
           await _rename(icon);
           break;
         case _FileMenuAction.moveToTrash:
-          await DesktopIconsService.trash(icon.path);
+          final path = icon.path;
+          await DesktopIconsService.trash(path);
+          final trashSaved = _savedPositions.remove(path);
+          await _savePositions();
+          DesktopUndo.push(() async {
+            await DesktopFiles.restoreFromTrash(path);
+            if (trashSaved != null) {
+              _savedPositions[path] = trashSaved;
+              await DesktopIconPositions.save(_savedPositions);
+            }
+            DesktopIconsService.refresh();
+          });
           DesktopIconsService.refresh();
           break;
         case _FileMenuAction.compress:
-          await DesktopFiles.compress(
+          final archive = await DesktopFiles.compress(
             path: icon.path,
             directory: DesktopFiles.parentDir(icon.path),
             archiveName: DesktopFiles.archiveNameFor(
@@ -220,14 +426,31 @@ class _DesktopIconsState extends State<DesktopIcons> {
               isDirectory: isFolder,
             ),
           );
+          DesktopUndo.push(() async {
+            await DesktopFiles.deleteEntity(archive);
+            DesktopIconsService.refresh();
+          });
           DesktopIconsService.refresh();
           break;
         case _FileMenuAction.newFolderWithItems:
-          await DesktopFiles.newFolderWithItems(
+          final result = await DesktopFiles.newFolderWithItems(
             directory: DesktopFiles.parentDir(icon.path),
             folderName: l10n.newFolder,
             itemPaths: [icon.path],
           );
+          final folderSaved = _savedPositions.remove(icon.path);
+          await _savePositions();
+          DesktopUndo.push(() async {
+            await DesktopFiles.undoNewFolderWithItems(
+              result.folder,
+              result.moves,
+            );
+            if (folderSaved != null) {
+              _savedPositions[icon.path] = folderSaved;
+              await DesktopIconPositions.save(_savedPositions);
+            }
+            DesktopIconsService.refresh();
+          });
           DesktopIconsService.refresh();
           break;
         case _FileMenuAction.properties:
@@ -245,12 +468,9 @@ class _DesktopIconsState extends State<DesktopIcons> {
     } catch (error) {
       debugPrint('Desktop icon action failed: $error');
       if (!mounted) return;
-      final message = error is PlatformException
-          ? (error.message ?? error.code)
-          : error is FileSystemException
-          ? (error.osError?.message ?? error.message)
-          : error.toString();
-      await _showError(message);
+      await _showError(_errorMessage(error));
+    } finally {
+      if (mounted) widget.focusNode?.requestFocus();
     }
   }
 
@@ -291,7 +511,23 @@ class _DesktopIconsState extends State<DesktopIcons> {
     if (newName == null || !mounted) return;
     final trimmed = newName.trim();
     if (trimmed.isEmpty || trimmed == currentName) return;
-    await DesktopFiles.rename(icon.path, trimmed);
+    final oldPath = icon.path;
+    final newPath = await DesktopFiles.rename(oldPath, trimmed);
+    final saved = _savedPositions.remove(oldPath);
+    if (saved != null) {
+      _savedPositions[newPath] = saved;
+      await _savePositions();
+    }
+    DesktopUndo.push(() async {
+      final restored =
+          await DesktopFiles.rename(newPath, DesktopFiles.baseName(oldPath));
+      if (saved != null) {
+        _savedPositions.remove(newPath);
+        _savedPositions[restored] = saved;
+        await DesktopIconPositions.save(_savedPositions);
+      }
+      DesktopIconsService.refresh();
+    });
     DesktopIconsService.refresh();
   }
 
@@ -326,45 +562,100 @@ class _DesktopIconsState extends State<DesktopIcons> {
     );
   }
 
+  void _handlePointerDown(PointerDownEvent event, DesktopIcon icon) {
+    if ((event.buttons & kPrimaryButton) == 0) return;
+    _dragPointer = event.pointer;
+    _dragPath = icon.path;
+    _dragStart = event.position;
+    _dragStarted = false;
+  }
+
+  void _handlePointerMove(PointerMoveEvent event, DesktopIcon icon) {
+    if (_dragPointer != event.pointer ||
+        _dragPath != icon.path ||
+        _dragStarted ||
+        (event.buttons & kPrimaryButton) == 0) {
+      return;
+    }
+    final start = _dragStart;
+    if (start == null) return;
+    if ((event.position - start).distance < 8) return;
+    _dragStarted = true;
+    setState(() => _draggingPath = icon.path);
+    _startNativeDrag(icon, event.position);
+  }
+
+  Future<void> _startNativeDrag(DesktopIcon icon, Offset position) async {
+    final started = await DesktopIconsService.startIconDrag(
+      icon.path,
+      position.dx,
+      position.dy,
+    );
+    if (!started && mounted) {
+      setState(() => _draggingPath = null);
+      _dragStarted = false;
+    }
+  }
+
+  void _handlePointerEnd(PointerEvent event) {
+    if (_dragPointer == event.pointer) {
+      _dragPointer = null;
+      _dragPath = null;
+      _dragStart = null;
+    }
+  }
+
+  Widget _buildIcon(DesktopIcon icon, IconPosition position) {
+    return Positioned(
+      left: _padding + position.column * _cellWidth,
+      top: _padding + position.row * _cellHeight,
+      width: _cellWidth,
+      height: _cellHeight,
+      child: Listener(
+        onPointerDown: (event) => _handlePointerDown(event, icon),
+        onPointerMove: (event) => _handlePointerMove(event, icon),
+        onPointerUp: _handlePointerEnd,
+        onPointerCancel: _handlePointerEnd,
+        child: Opacity(
+          opacity: _draggingPath == icon.path ? 0.35 : 1,
+          child: _DesktopIconItem(
+            key: ValueKey(icon.path),
+            icon: icon,
+            isSelected: _selectedIcon == icon,
+            onTap: () => _handleTap(icon),
+            onDoubleTap: () => _handleDoubleTap(icon),
+            onSecondaryTap: (globalPosition) =>
+                _showContextMenu(icon, globalPosition),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final available = constraints.maxHeight - _padding * 2;
-        // Fill columns from top to bottom, like a traditional desktop.
-        final perColumn = math.max(1, (available / _cellHeight).floor());
-        final columns = <List<DesktopIcon>>[];
-        for (var i = 0; i < _icons.length; i += perColumn) {
-          columns.add(
-            _icons.sublist(i, math.min(i + perColumn, _icons.length)),
-          );
+        final columns = _columnsFor(constraints.maxWidth);
+        final rows = _rowsFor(constraints.maxHeight);
+        final positions = _resolvePositions(_icons, columns, rows);
+        if (!_reportedView) {
+          _reportedView = true;
+          final viewId = widget.viewId;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            DesktopIconsService.setIconLayout(viewId);
+          });
         }
 
-        return Align(
-          alignment: Alignment.topLeft,
-          child: Padding(
-            padding: const EdgeInsets.all(_padding),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final column in columns)
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final icon in column)
-                        _DesktopIconItem(
-                          key: ValueKey(icon.path),
-                          icon: icon,
-                          isSelected: _selectedIcon == icon,
-                          onTap: () => _handleTap(icon),
-                          onDoubleTap: () => _handleDoubleTap(icon),
-                          onSecondaryTap: (position) =>
-                              _showContextMenu(icon, position),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
+        return SizedBox.expand(
+          child: Stack(
+            key: _gridKey,
+            clipBehavior: Clip.none,
+            children: [
+              for (final icon in _icons)
+                _buildIcon(icon, positions[icon.path]!),
+            ],
           ),
         );
       },
@@ -372,21 +663,11 @@ class _DesktopIconsState extends State<DesktopIcons> {
   }
 }
 
-class _DesktopIconItem extends StatelessWidget {
+class _DesktopIconTile extends StatelessWidget {
   final DesktopIcon icon;
   final bool isSelected;
-  final VoidCallback onTap;
-  final VoidCallback onDoubleTap;
-  final ValueChanged<Offset> onSecondaryTap;
 
-  const _DesktopIconItem({
-    super.key,
-    required this.icon,
-    required this.isSelected,
-    required this.onTap,
-    required this.onDoubleTap,
-    required this.onSecondaryTap,
-  });
+  const _DesktopIconTile({required this.icon, required this.isSelected});
 
   @override
   Widget build(BuildContext context) {
@@ -411,45 +692,67 @@ class _DesktopIconItem extends StatelessWidget {
       );
     }
 
+    return Container(
+      width: cellWidth,
+      height: cellHeight,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: isSelected ? Colors.white.withValues(alpha: 0.25) : null,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          iconWidget,
+          const SizedBox(height: 4),
+          Flexible(
+            child: Text(
+              icon.name,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                shadows: [
+                  Shadow(
+                    color: Colors.black87,
+                    blurRadius: 4,
+                    offset: Offset(0, 1),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DesktopIconItem extends StatelessWidget {
+  final DesktopIcon icon;
+  final bool isSelected;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final ValueChanged<Offset> onSecondaryTap;
+
+  const _DesktopIconItem({
+    super.key,
+    required this.icon,
+    required this.isSelected,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onSecondaryTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
       onDoubleTap: onDoubleTap,
       onSecondaryTapUp: (details) => onSecondaryTap(details.globalPosition),
-      child: Container(
-        width: cellWidth,
-        height: cellHeight,
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.white.withValues(alpha: 0.25) : null,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            iconWidget,
-            const SizedBox(height: 4),
-            Flexible(
-              child: Text(
-                icon.name,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  shadows: [
-                    Shadow(
-                      color: Colors.black87,
-                      blurRadius: 4,
-                      offset: Offset(0, 1),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      child: _DesktopIconTile(icon: icon, isSelected: isSelected),
     );
   }
 }

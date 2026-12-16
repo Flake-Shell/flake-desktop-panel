@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flake_desktop_panel/main.dart';
 import 'package:flake_desktop_panel/services/desktop_files.dart';
+import 'package:flake_desktop_panel/services/desktop_icon_positions.dart';
+import 'package:flake_desktop_panel/services/desktop_undo.dart';
 
 const _wallpaperChannel = MethodChannel('flake_desktop_panel/wallpaper');
 const _iconsChannel = MethodChannel('flake_desktop_panel/desktop_icons');
@@ -60,6 +62,7 @@ void main() {
   int primaryViewId = 1;
   final calls = <MethodCall>[];
   late Directory desktopDir;
+  late Directory externalDir;
   late String desktopFile;
   late String notesFile;
   late String folderPath;
@@ -69,7 +72,11 @@ void main() {
     calls.clear();
     primaryViewId = 1;
     DesktopClipboard.clear();
+    DesktopUndo.clear();
+    DesktopFiles.trashDirectory = null;
     desktopDir = Directory.systemTemp.createTempSync('flake_desktop_test');
+    externalDir = Directory.systemTemp.createTempSync('flake_external_test');
+    DesktopIconPositions.storageDirectory = desktopDir.path;
     desktopFile = '${desktopDir.path}/test.desktop';
     File(desktopFile).writeAsStringSync('[Desktop Entry]\nType=Application\n');
     notesFile = '${desktopDir.path}/notes.txt';
@@ -134,13 +141,44 @@ void main() {
 
   tearDown(() {
     DesktopClipboard.clear();
+    DesktopUndo.clear();
+    DesktopIconPositions.storageDirectory = null;
     if (desktopDir.existsSync()) {
       desktopDir.deleteSync(recursive: true);
+    }
+    if (externalDir.existsSync()) {
+      externalDir.deleteSync(recursive: true);
     }
   });
 
   Future<void> openMenu(WidgetTester tester, String iconName) async {
     await tester.tap(find.text(iconName), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> sendCtrlZ(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+  }
+
+  Future<void> dropIcon(
+    WidgetTester tester,
+    String path,
+    Offset position,
+  ) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      _iconsChannel.name,
+      _iconsChannel.codec.encodeMethodCall(
+        MethodCall('onIconDropped', {
+          'path': path,
+          'x': position.dx,
+          'y': position.dy,
+        }),
+      ),
+      (_) {},
+    );
     await tester.pumpAndSettle();
   }
 
@@ -297,7 +335,7 @@ void main() {
     );
   });
 
-  testWidgets('rename renames the file', (tester) async {
+  testWidgets('rename renames the file and Ctrl+Z undoes it', (tester) async {
     await tester.pumpWidget(const FlakeShellApp(viewId: 1));
     await tester.pumpAndSettle();
 
@@ -312,6 +350,11 @@ void main() {
       () => File('${desktopDir.path}/renamed.txt').existsSync(),
     );
     expect(File(notesFile).existsSync(), isFalse);
+
+    await _pumpUntil(tester, () => DesktopUndo.canUndo);
+    await sendCtrlZ(tester);
+    await _pumpUntil(tester, () => File(notesFile).existsSync());
+    expect(File('${desktopDir.path}/renamed.txt').existsSync(), isFalse);
   });
 
   testWidgets('new folder with item moves the item into the new folder', (
@@ -428,6 +471,163 @@ void main() {
     );
     expect(File(notesFile).existsSync(), isFalse);
     expect(DesktopClipboard.hasItems, isFalse);
+  });
+
+  testWidgets('dropping an icon moves it to another grid cell', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final notes = find.byKey(ValueKey(notesFile));
+    expect(tester.getTopLeft(notes), const Offset(16, 116));
+
+    await dropIcon(tester, notesFile, const Offset(166, 66));
+    expect(tester.getTopLeft(notes), const Offset(116, 16));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    final saved = await tester.runAsync(DesktopIconPositions.load);
+    expect(saved![notesFile], (column: 1, row: 0));
+  });
+
+  testWidgets('dropping onto another icon swaps their positions', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final notes = find.byKey(ValueKey(notesFile));
+    final folder = find.byKey(ValueKey(folderPath));
+    expect(tester.getTopLeft(notes), const Offset(16, 116));
+    expect(tester.getTopLeft(folder), const Offset(16, 216));
+
+    await dropIcon(tester, folderPath, const Offset(66, 166));
+
+    expect(tester.getTopLeft(folder), const Offset(16, 116));
+    expect(tester.getTopLeft(notes), const Offset(16, 216));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    final saved = await tester.runAsync(DesktopIconPositions.load);
+    expect(saved![folderPath], (column: 0, row: 1));
+    expect(saved[notesFile], (column: 0, row: 2));
+  });
+
+  testWidgets('dragging an icon starts a native drag', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(ValueKey(notesFile))),
+    );
+    await gesture.moveBy(const Offset(50, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    final drag = calls.where((call) => call.method == 'startIconDrag').toList();
+    expect(drag, isNotEmpty);
+    final args = drag.single.arguments as Map;
+    expect(args['path'], notesFile);
+    expect((args['x'] as num).toDouble(), greaterThan(50));
+    expect((args['y'] as num).toDouble(), greaterThan(100));
+  });
+
+  testWidgets('the view is reported to the native drag side', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final layout = calls
+        .where((call) => call.method == 'setIconLayout')
+        .toList();
+    expect(layout, isNotEmpty);
+    expect(layout.last.arguments, {'viewId': 1});
+  });
+
+  testWidgets('saved positions are restored on start', (tester) async {
+    await tester.runAsync(
+      () => DesktopIconPositions.save({
+        notesFile: (column: 2, row: 2),
+        folderPath: (column: 1, row: 0),
+      }),
+    );
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(notesFile))),
+      const Offset(216, 216),
+    );
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(folderPath))),
+      const Offset(116, 16),
+    );
+    // The unpositioned icon takes the first free cell.
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(desktopFile))),
+      const Offset(16, 16),
+    );
+  });
+
+  Future<void> externalDrop(
+    WidgetTester tester,
+    List<String> paths, {
+    required bool cut,
+  }) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      _iconsChannel.name,
+      _iconsChannel.codec.encodeMethodCall(
+        MethodCall('onExternalDrop', {'paths': paths, 'cut': cut}),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+  }
+
+  testWidgets('dropping files from another app moves them in and undoes it', (
+    tester,
+  ) async {
+    final source = File('${externalDir.path}/dropped.txt')
+      ..writeAsStringSync('drop');
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await externalDrop(tester, [source.path], cut: true);
+    await _pumpUntil(
+      tester,
+      () => File('${desktopDir.path}/dropped.txt').existsSync(),
+    );
+    expect(source.existsSync(), isFalse);
+
+    await _pumpUntil(tester, () => DesktopUndo.canUndo);
+    await sendCtrlZ(tester);
+    await _pumpUntil(tester, () => source.existsSync());
+    expect(File('${desktopDir.path}/dropped.txt').existsSync(), isFalse);
+  });
+
+  testWidgets('copy drop from another app is undone by removing the copy', (
+    tester,
+  ) async {
+    final source = File('${externalDir.path}/copied.txt')
+      ..writeAsStringSync('copy');
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await externalDrop(tester, [source.path], cut: false);
+    await _pumpUntil(
+      tester,
+      () => File('${desktopDir.path}/copied.txt').existsSync(),
+    );
+    expect(source.existsSync(), isTrue);
+
+    await _pumpUntil(tester, () => DesktopUndo.canUndo);
+    await sendCtrlZ(tester);
+    await _pumpUntil(
+      tester,
+      () => !File('${desktopDir.path}/copied.txt').existsSync(),
+    );
+    expect(source.existsSync(), isTrue);
   });
 
   testWidgets('the file menu is translated', (tester) async {

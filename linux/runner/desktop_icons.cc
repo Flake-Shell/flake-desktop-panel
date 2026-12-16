@@ -120,6 +120,87 @@ static GBytes* load_icon_bytes(const gchar* path) {
   return g_bytes_new_take(contents, length);
 }
 
+// Load the PNG bytes of the icon for the file or directory at path.
+static GBytes* load_icon_bytes_for_path(const gchar* path) {
+  if (path == nullptr) return nullptr;
+  if (g_str_has_suffix(path, ".desktop")) {
+    GKeyFile* key_file = g_key_file_new();
+    if (!g_key_file_load_from_file(key_file, path, G_KEY_FILE_NONE, nullptr)) {
+      g_key_file_free(key_file);
+      return nullptr;
+    }
+    gchar* icon = g_key_file_get_string(key_file, G_KEY_FILE_DESKTOP_GROUP,
+                                        G_KEY_FILE_DESKTOP_KEY_ICON, nullptr);
+    g_key_file_free(key_file);
+    g_autofree gchar* icon_path = resolve_icon(icon);
+    g_free(icon);
+    return load_icon_bytes(icon_path);
+  }
+
+  g_autoptr(GFile) file = g_file_new_for_path(path);
+  GFileInfo* info = g_file_query_info(
+      file,
+      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE ","
+      G_FILE_ATTRIBUTE_STANDARD_TYPE,
+      G_FILE_QUERY_INFO_NONE, nullptr, nullptr);
+  if (info == nullptr) return nullptr;
+
+  const gchar* content_type = g_file_info_get_content_type(info);
+  gchar* icon_name = nullptr;
+  if (content_type != nullptr) {
+    GIcon* icon = g_content_type_get_icon(content_type);
+    if (icon != nullptr) {
+      if (G_IS_THEMED_ICON(icon)) {
+        const gchar* const* names =
+            g_themed_icon_get_names(G_THEMED_ICON(icon));
+        if (names != nullptr && names[0] != nullptr) {
+          icon_name = g_strdup(names[0]);
+        }
+      }
+      g_object_unref(icon);
+    }
+  }
+  const gboolean is_dir =
+      g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY;
+  g_object_unref(info);
+  if (icon_name == nullptr) {
+    icon_name = g_strdup(is_dir ? "folder" : "text-x-generic");
+  }
+  g_autofree gchar* icon_path = resolve_icon(icon_name);
+  g_free(icon_name);
+  return load_icon_bytes(icon_path);
+}
+
+static GdkPixbuf* drag_pixbuf_for_path(const gchar* path) {
+  g_autoptr(GBytes) bytes = load_icon_bytes_for_path(path);
+  if (bytes == nullptr) return nullptr;
+
+  gsize length = 0;
+  const guchar* data =
+      static_cast<const guchar*>(g_bytes_get_data(bytes, &length));
+  GdkPixbufLoader* loader = gdk_pixbuf_loader_new();
+  GError* error = nullptr;
+  if (!gdk_pixbuf_loader_write(loader, data, length, &error)) {
+    if (error != nullptr) g_error_free(error);
+    g_object_unref(loader);
+    return nullptr;
+  }
+  gdk_pixbuf_loader_close(loader, nullptr);
+  GdkPixbuf* pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
+  GdkPixbuf* result = nullptr;
+  if (pixbuf != nullptr) {
+    if (gdk_pixbuf_get_width(pixbuf) == ICON_SIZE &&
+        gdk_pixbuf_get_height(pixbuf) == ICON_SIZE) {
+      result = GDK_PIXBUF(g_object_ref(pixbuf));
+    } else {
+      result = gdk_pixbuf_scale_simple(pixbuf, ICON_SIZE, ICON_SIZE,
+                                       GDK_INTERP_BILINEAR);
+    }
+  }
+  g_object_unref(loader);
+  return result;
+}
+
 // Parse a .desktop file and extract icon information.
 static DesktopIcon* parse_desktop_file(const gchar* path) {
   GKeyFile* key_file = g_key_file_new();
@@ -452,6 +533,289 @@ static void trash_cb(GObject* source, GAsyncResult* result,
   }
 }
 
+// --- Native drag and drop ---
+//
+// Flutter cannot start drags to other applications, so Dart reports drags on
+// icons and the drag itself is run by GTK on the screen's FlView. Drop events
+// inside the desktop grid are sent back to Dart.
+
+static FlView* s_dnd_view = nullptr;
+static gboolean s_dragging = FALSE;
+static gchar* s_drag_path = nullptr;
+static GdkDragContext* s_drag_context = nullptr;
+static gboolean s_external_cut = FALSE;
+
+static void notify_dart(const gchar* method, FlValue* args) {
+  if (s_desktop_icons_channel == nullptr) return;
+  fl_method_channel_invoke_method(s_desktop_icons_channel, method, args,
+                                  nullptr, nullptr, nullptr);
+}
+
+static void dnd_drag_begin(GtkWidget* widget, GdkDragContext* context,
+                           gpointer user_data) {
+  GdkPixbuf* pixbuf =
+      s_drag_path != nullptr ? drag_pixbuf_for_path(s_drag_path) : nullptr;
+  if (pixbuf != nullptr) {
+    gtk_drag_set_icon_pixbuf(context, pixbuf, ICON_SIZE / 2, ICON_SIZE / 2);
+    g_object_unref(pixbuf);
+  } else {
+    gtk_drag_set_icon_default(context);
+  }
+}
+
+static void dnd_drag_data_get(GtkWidget* widget, GdkDragContext* context,
+                              GtkSelectionData* selection_data, guint info,
+                              guint time, gpointer user_data) {
+  GdkDragAction action = gdk_drag_context_get_selected_action(context);
+  if (action == 0) action = gdk_drag_context_get_suggested_action(context);
+  if (s_drag_path == nullptr) return;
+  g_autofree gchar* uri = g_filename_to_uri(s_drag_path, nullptr, nullptr);
+  if (uri == nullptr) return;
+  if (info == 0) {  // text/uri-list
+    gchar* uris[] = {uri, nullptr};
+    gtk_selection_data_set_uris(selection_data, uris);
+  } else if (info == 1) {  // x-special/gnome-copied-files
+    const gchar* operation =
+        (action & GDK_ACTION_MOVE) != 0 && (action & GDK_ACTION_COPY) == 0
+            ? "cut"
+            : "copy";
+    g_autofree gchar* text = g_strdup_printf("%s\n%s\n", operation, uri);
+    gtk_selection_data_set(
+        selection_data, gtk_selection_data_get_target(selection_data), 8,
+        reinterpret_cast<const guchar*>(text), strlen(text));
+  } else {  // text/plain;charset=utf-8
+    gtk_selection_data_set(
+        selection_data, gtk_selection_data_get_target(selection_data), 8,
+        reinterpret_cast<const guchar*>(s_drag_path), strlen(s_drag_path));
+  }
+}
+
+static gboolean delete_path_recursively(GFile* file) {
+  const GFileType type = g_file_query_file_type(
+      file, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr);
+  if (type == G_FILE_TYPE_DIRECTORY) {
+    GError* error = nullptr;
+    g_autoptr(GFileEnumerator) enumerator = g_file_enumerate_children(
+        file, G_FILE_ATTRIBUTE_STANDARD_NAME,
+        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, &error);
+    if (enumerator != nullptr) {
+      while (GFileInfo* info =
+                 g_file_enumerator_next_file(enumerator, nullptr, nullptr)) {
+        const gchar* name = g_file_info_get_name(info);
+        g_autoptr(GFile) child = g_file_get_child(file, name);
+        delete_path_recursively(child);
+        g_object_unref(info);
+      }
+    } else if (error != nullptr) {
+      g_error_free(error);
+    }
+  }
+  return g_file_delete(file, nullptr, nullptr);
+}
+
+static void dnd_drag_data_delete(GtkWidget* widget, GdkDragContext* context,
+                                 gpointer user_data) {
+  if (s_drag_path == nullptr) return;
+  if (g_file_test(s_drag_path, G_FILE_TEST_EXISTS)) {
+    g_autoptr(GFile) file = g_file_new_for_path(s_drag_path);
+    delete_path_recursively(file);
+  }
+}
+
+static void dnd_drag_end(GtkWidget* widget, GdkDragContext* context,
+                         gpointer user_data) {
+  s_dragging = FALSE;
+  s_drag_context = nullptr;
+  g_clear_pointer(&s_drag_path, g_free);
+  g_autoptr(FlValue) args = fl_value_new_map();
+  notify_dart("onIconDragEnd", args);
+}
+
+static GdkDragAction choose_drop_action(GdkDragAction actions) {
+  GdkKeymap* keymap = gdk_keymap_get_for_display(gdk_display_get_default());
+  const GdkModifierType state =
+      keymap != nullptr
+          ? static_cast<GdkModifierType>(gdk_keymap_get_modifier_state(keymap))
+          : static_cast<GdkModifierType>(0);
+  if ((state & GDK_CONTROL_MASK) != 0 && (actions & GDK_ACTION_COPY) != 0) {
+    return GDK_ACTION_COPY;
+  }
+  if ((actions & GDK_ACTION_MOVE) != 0) return GDK_ACTION_MOVE;
+  if ((actions & GDK_ACTION_COPY) != 0) return GDK_ACTION_COPY;
+  return static_cast<GdkDragAction>(0);
+}
+
+static gboolean dnd_drag_motion(GtkWidget* widget, GdkDragContext* context,
+                                gint x, gint y, guint time,
+                                gpointer user_data) {
+  if (gtk_drag_dest_find_target(widget, context, nullptr) == GDK_NONE) {
+    gdk_drag_status(context, static_cast<GdkDragAction>(0), time);
+    return FALSE;
+  }
+  if (s_dragging) {
+    gdk_drag_status(context, GDK_ACTION_COPY, time);
+    return TRUE;
+  }
+  const GdkDragAction action =
+      choose_drop_action(gdk_drag_context_get_actions(context));
+  if (action == 0) {
+    gdk_drag_status(context, static_cast<GdkDragAction>(0), time);
+    return FALSE;
+  }
+  gdk_drag_status(context, action, time);
+  return TRUE;
+}
+
+static gboolean dnd_drag_drop(GtkWidget* widget, GdkDragContext* context,
+                              gint x, gint y, guint time,
+                              gpointer user_data) {
+  GdkAtom target = gtk_drag_dest_find_target(widget, context, nullptr);
+  if (target == GDK_NONE) return FALSE;
+
+  if (s_dragging) {
+    if (s_drag_path == nullptr) return FALSE;
+    g_autoptr(FlValue) args = fl_value_new_map();
+    fl_value_set_string_take(args, "path", fl_value_new_string(s_drag_path));
+    fl_value_set_string_take(args, "x", fl_value_new_float(x));
+    fl_value_set_string_take(args, "y", fl_value_new_float(y));
+    notify_dart("onIconDropped", args);
+    gtk_drag_get_data(widget, context, target, time);
+    return TRUE;
+  }
+
+  GdkDragAction action = gdk_drag_context_get_selected_action(context);
+  if (action == 0) {
+    action = choose_drop_action(gdk_drag_context_get_actions(context));
+  }
+  s_external_cut = action == GDK_ACTION_MOVE;
+  gtk_drag_get_data(widget, context, target, time);
+  return TRUE;
+}
+
+static void dnd_drag_data_received(GtkWidget* widget, GdkDragContext* context,
+                                   gint x, gint y,
+                                   GtkSelectionData* selection_data, guint info,
+                                   guint time, gpointer user_data) {
+  if (s_dragging) {
+    gtk_drag_finish(context, TRUE, FALSE, time);
+    return;
+  }
+
+  gchar** uris = gtk_selection_data_get_uris(selection_data);
+  FlValue* paths = fl_value_new_list();
+  if (uris != nullptr) {
+    for (gchar** uri = uris; *uri != nullptr; uri++) {
+      g_autofree gchar* path = g_filename_from_uri(*uri, nullptr, nullptr);
+      if (path != nullptr) {
+        fl_value_append_take(paths, fl_value_new_string(path));
+      }
+    }
+    g_strfreev(uris);
+  }
+  if (fl_value_get_length(paths) == 0) {
+    fl_value_unref(paths);
+    gtk_drag_finish(context, FALSE, FALSE, time);
+    return;
+  }
+
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(args, "paths", paths);
+  fl_value_set_string_take(args, "cut", fl_value_new_bool(s_external_cut));
+  notify_dart("onExternalDrop", args);
+  gtk_drag_finish(context, TRUE, FALSE, time);
+}
+
+static void dnd_view_destroyed(GtkWidget* widget, gpointer data) {
+  if (s_dnd_view != nullptr && GTK_WIDGET(s_dnd_view) == widget) {
+    s_dnd_view = nullptr;
+    s_dragging = FALSE;
+    s_drag_context = nullptr;
+    g_clear_pointer(&s_drag_path, g_free);
+  }
+}
+
+static void attach_view_dnd(FlView* view) {
+  if (s_dnd_view == view) return;
+  s_dnd_view = view;
+  GtkWidget* widget = GTK_WIDGET(view);
+  static const GtkTargetEntry dest_targets[] = {
+      {(gchar*)"text/uri-list", 0, 0},
+  };
+  gtk_drag_dest_set(
+      widget, static_cast<GtkDestDefaults>(0), dest_targets,
+      G_N_ELEMENTS(dest_targets),
+      static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
+  g_signal_connect(widget, "drag-begin", G_CALLBACK(dnd_drag_begin), nullptr);
+  g_signal_connect(widget, "drag-data-get", G_CALLBACK(dnd_drag_data_get),
+                   nullptr);
+  g_signal_connect(widget, "drag-end", G_CALLBACK(dnd_drag_end), nullptr);
+  g_signal_connect(widget, "drag-motion", G_CALLBACK(dnd_drag_motion),
+                   nullptr);
+  g_signal_connect(widget, "drag-drop", G_CALLBACK(dnd_drag_drop), nullptr);
+  g_signal_connect(widget, "drag-data-received",
+                   G_CALLBACK(dnd_drag_data_received), nullptr);
+  g_signal_connect(widget, "drag-data-delete",
+                   G_CALLBACK(dnd_drag_data_delete), nullptr);
+  g_signal_connect(widget, "destroy", G_CALLBACK(dnd_view_destroyed), nullptr);
+}
+
+static gboolean start_native_drag(const gchar* path, double x, double y) {
+  if (s_dnd_view == nullptr || path == nullptr) return FALSE;
+  if (s_dragging) return FALSE;
+
+  static const GtkTargetEntry targets[] = {
+      {(gchar*)"text/uri-list", 0, 0},
+      {(gchar*)"x-special/gnome-copied-files", 0, 1},
+      {(gchar*)"text/plain;charset=utf-8", 0, 2},
+  };
+  GtkTargetList* target_list =
+      gtk_target_list_new(targets, G_N_ELEMENTS(targets));
+  s_dragging = TRUE;
+  s_drag_path = g_strdup(path);
+  s_drag_context = gtk_drag_begin_with_coordinates(
+      GTK_WIDGET(s_dnd_view), target_list,
+      static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY), 1,
+      nullptr, static_cast<gint>(x), static_cast<gint>(y));
+  gtk_target_list_unref(target_list);
+  if (s_drag_context == nullptr) {
+    s_dragging = FALSE;
+    g_clear_pointer(&s_drag_path, g_free);
+    return FALSE;
+  }
+  return TRUE;
+}
+
+static double lookup_double_arg(FlValue* map, const gchar* key,
+                                double fallback) {
+  if (map == nullptr || fl_value_get_type(map) != FL_VALUE_TYPE_MAP) {
+    return fallback;
+  }
+  FlValue* value = fl_value_lookup_string(map, key);
+  if (value == nullptr) return fallback;
+  if (fl_value_get_type(value) == FL_VALUE_TYPE_FLOAT) {
+    return fl_value_get_float(value);
+  }
+  if (fl_value_get_type(value) == FL_VALUE_TYPE_INT) {
+    return static_cast<double>(fl_value_get_int(value));
+  }
+  return fallback;
+}
+
+static void attach_icon_drag(FlMethodCall* method_call, FlValue* args) {
+  int64_t view_id = -1;
+  FlValue* view_id_value =
+      args != nullptr ? fl_value_lookup_string(args, "viewId") : nullptr;
+  if (view_id_value != nullptr &&
+      fl_value_get_type(view_id_value) == FL_VALUE_TYPE_INT) {
+    view_id = fl_value_get_int(view_id_value);
+  }
+  const Screen* screen = screens_find_by_view(view_id);
+  if (screen != nullptr && screen->view != nullptr) {
+    attach_view_dnd(screen->view);
+  }
+  fl_method_call_respond_success(method_call, nullptr, nullptr);
+}
+
 static void desktop_icons_method_call_cb(FlMethodChannel* channel,
                                          FlMethodCall* method_call,
                                          gpointer user_data) {
@@ -517,6 +881,17 @@ static void desktop_icons_method_call_cb(FlMethodChannel* channel,
                                    "Failed to open with application", nullptr,
                                    nullptr);
     }
+
+  } else if (g_strcmp0(name, "setIconLayout") == 0) {
+    attach_icon_drag(method_call, args);
+
+  } else if (g_strcmp0(name, "startIconDrag") == 0) {
+    const gchar* path = lookup_string_arg(args, "path");
+    const double x = lookup_double_arg(args, "x", 0);
+    const double y = lookup_double_arg(args, "y", 0);
+    g_autoptr(FlValue) result =
+        fl_value_new_bool(start_native_drag(path, x, y));
+    fl_method_call_respond_success(method_call, result, nullptr);
 
   } else if (g_strcmp0(name, "getDesktopDir") == 0) {
     const gchar* desktop_dir = g_get_user_special_dir(G_USER_DIRECTORY_DESKTOP);

@@ -1,9 +1,14 @@
 import 'dart:io';
 
+typedef FileMove = ({String from, String to});
+typedef FolderWithItems = ({String folder, List<FileMove> moves});
+
 /// File and folder operations for the desktop, done with dart:io.
 ///
 /// Throws [FileSystemException] on failure.
 class DesktopFiles {
+  /// Overridden in tests to use a temporary trash directory.
+  static String? trashDirectory;
   static String parentDir(String path) {
     final index = path.lastIndexOf('/');
     if (index <= 0) return '/';
@@ -134,13 +139,13 @@ class DesktopFiles {
     }
   }
 
-  /// Copies or moves [paths] into [directory]. Returns the new paths.
-  static Future<List<String>> paste({
+  /// Copies or moves [paths] into [directory].
+  static Future<List<FileMove>> paste({
     required List<String> paths,
     required String directory,
     required bool cut,
   }) async {
-    final results = <String>[];
+    final results = <FileMove>[];
     for (final path in paths) {
       if (!exists(path)) continue;
       final target = uniquePath(directory, baseName(path));
@@ -149,23 +154,55 @@ class DesktopFiles {
       } else {
         await copyEntity(path, target);
       }
-      results.add(target);
+      results.add((from: path, to: target));
     }
     return results;
   }
 
+  /// Undoes a paste: moves moved entries back, or deletes copied ones.
+  static Future<void> undoPaste(List<FileMove> moves, {required bool cut}) async {
+    for (final move in moves.reversed) {
+      if (!exists(move.to)) continue;
+      if (cut) {
+        await _moveWithFallback(move.to, move.from);
+      } else {
+        await deleteEntity(move.to);
+      }
+    }
+  }
+
   /// Creates a new folder in [directory] and moves [itemPaths] into it.
-  static Future<String> newFolderWithItems({
+  static Future<FolderWithItems> newFolderWithItems({
     required String directory,
     required String folderName,
     required List<String> itemPaths,
   }) async {
     final folder = uniquePath(directory, folderName);
     await Directory(folder).create();
+    final moves = <FileMove>[];
     for (final item in itemPaths) {
-      await _moveWithFallback(item, join(folder, baseName(item)));
+      final target = join(folder, baseName(item));
+      await _moveWithFallback(item, target);
+      moves.add((from: item, to: target));
     }
-    return folder;
+    return (folder: folder, moves: moves);
+  }
+
+  /// Undoes [newFolderWithItems]: moves the items back and removes the folder.
+  static Future<void> undoNewFolderWithItems(
+    String folder,
+    List<FileMove> moves,
+  ) async {
+    for (final move in moves.reversed) {
+      if (!exists(move.to)) continue;
+      await _moveWithFallback(move.to, move.from);
+    }
+    if (exists(folder) && isDirectory(folder)) {
+      final directory = Directory(folder);
+      if (directory.listSync().isEmpty) {
+        await directory.delete();
+      }
+    }
   }
 
   /// Creates a zip archive of [path] in [directory] using `zip`.
@@ -192,6 +229,72 @@ class DesktopFiles {
       );
     }
     return archive;
+  }
+
+  static String get _trashDirectory {
+    if (trashDirectory != null) return trashDirectory!;
+    final dataHome = Platform.environment['XDG_DATA_HOME'] ??
+        '${Platform.environment['HOME'] ?? '.'}/.local/share';
+    return '$dataHome/Trash';
+  }
+
+  /// Restores the most recently trashed entry whose original path was [path].
+  static Future<void> restoreFromTrash(String path) async {
+    final infoDir = Directory(join(_trashDirectory, 'info'));
+    if (!infoDir.existsSync()) {
+      throw FileSystemException('Trash info not found', path);
+    }
+
+    String? trashedName;
+    String? newestDate;
+    for (final entity in infoDir.listSync()) {
+      if (entity is! File || !entity.path.endsWith('.trashinfo')) continue;
+      String contents;
+      try {
+        contents = entity.readAsStringSync();
+      } catch (_) {
+        continue;
+      }
+      String? original;
+      String? deletionDate;
+      for (final line in contents.split('\n')) {
+        if (line.startsWith('Path=')) {
+          original = line.substring('Path='.length).trim();
+        } else if (line.startsWith('DeletionDate=')) {
+          deletionDate = line.substring('DeletionDate='.length).trim();
+        }
+      }
+      if (original == null) continue;
+      String decoded;
+      try {
+        decoded = Uri.decodeComponent(original);
+      } catch (_) {
+        decoded = original;
+      }
+      if (decoded != path) continue;
+      if (newestDate != null &&
+          (deletionDate == null || deletionDate.compareTo(newestDate) <= 0)) {
+        continue;
+      }
+      newestDate = deletionDate;
+      final name = baseName(entity.path);
+      trashedName =
+          name.substring(0, name.length - '.trashinfo'.length);
+    }
+
+    if (trashedName == null) {
+      throw FileSystemException('Trash entry not found', path);
+    }
+    final trashedPath = join(join(_trashDirectory, 'files'), trashedName);
+    if (!exists(trashedPath)) {
+      throw FileSystemException('Trashed file not found', path);
+    }
+    final target =
+        exists(path) ? uniquePath(parentDir(path), baseName(path)) : path;
+    await _moveWithFallback(trashedPath, target);
+    final infoFile =
+        File(join(join(_trashDirectory, 'info'), '$trashedName.trashinfo'));
+    if (infoFile.existsSync()) infoFile.deleteSync();
   }
 }
 
