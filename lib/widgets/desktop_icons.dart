@@ -54,11 +54,15 @@ class _DesktopIconsState extends State<DesktopIcons>
 
   List<DesktopIcon> _icons = [];
   final Set<String> _selectedPaths = {};
+  final Map<String, ({DesktopIcon icon, IconPosition position})> _exitingIcons =
+      {};
+  Map<String, IconPosition> _lastPositions = {};
   final _gridKey = GlobalKey();
   Map<String, IconPosition> _savedPositions = {};
   late final StreamSubscription<IconDrop> _dropSubscription;
   late final StreamSubscription<void> _dragEndSubscription;
   late final StreamSubscription<ExternalDrop> _externalDropSubscription;
+  late final StreamSubscription<IconPlacement> _placementSubscription;
   bool _reportedView = false;
 
   String? _draggingPath;
@@ -66,6 +70,7 @@ class _DesktopIconsState extends State<DesktopIcons>
   String? _dragPath;
   Offset? _dragStart;
   bool _dragStarted = false;
+  bool _dragDropped = false;
 
   int? _marqueePointer;
   Offset? _marqueeStart;
@@ -91,27 +96,34 @@ class _DesktopIconsState extends State<DesktopIcons>
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     DesktopViewSettings.instance.addListener(_handleSettingsChanged);
     DesktopIconsService.revision.addListener(_handleRevision);
     _dropSubscription = DesktopIconsService.iconDrops.listen(_handleDrop);
     _dragEndSubscription = DesktopIconsService.iconDragEnds.listen((_) {
       if (!mounted) return;
+      final dropped = _dragDropped;
+      _dragDropped = false;
       setState(() => _draggingPath = null);
       // A move to another application removes the file from the desktop.
-      _loadIcons();
+      if (!dropped) _loadIcons();
     });
     _externalDropSubscription =
         DesktopIconsService.externalDrops.listen(_handleExternalDrop);
+    _placementSubscription =
+        DesktopIconsService.iconPlacements.listen(_handlePlacement);
     _init();
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     DesktopViewSettings.instance.removeListener(_handleSettingsChanged);
     DesktopIconsService.revision.removeListener(_handleRevision);
     _dropSubscription.cancel();
     _dragEndSubscription.cancel();
     _externalDropSubscription.cancel();
+    _placementSubscription.cancel();
     _marqueeCurve.dispose();
     _marqueeController.dispose();
     super.dispose();
@@ -119,14 +131,19 @@ class _DesktopIconsState extends State<DesktopIcons>
 
   void _handleSettingsChanged() {
     final settings = DesktopViewSettings.instance;
-    if (settings.hiddenIcons) _selectedPaths.clear();
+    if (settings.hiddenIcons) {
+      _selectedPaths.clear();
+      _exitingIcons.clear();
+    }
     if (settings.autoArrange && _savedPositions.isNotEmpty) {
       _savedPositions = {};
       DesktopIconPositions.save(_savedPositions);
     }
     if (settings.sortMode != _appliedSortMode) {
       _appliedSortMode = settings.sortMode;
-      _loadIcons();
+      _savedPositions = {};
+      DesktopIconPositions.save(_savedPositions);
+      _loadIcons(preserveLayout: false);
     }
     if (mounted) setState(() {});
   }
@@ -208,6 +225,7 @@ class _DesktopIconsState extends State<DesktopIcons>
   }
 
   void _handleDrop(IconDrop drop) {
+    _dragDropped = true;
     final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null) return;
     final columns = _columnsFor(box.size.width);
@@ -220,7 +238,61 @@ class _DesktopIconsState extends State<DesktopIcons>
       rows - 1,
       math.max(0, ((drop.y - _padding) / _cellHeight).floor()),
     );
-    _moveIconTo(drop.path, (column: column, row: row));
+    final target = (column: column, row: row);
+    final positions = _resolvePositions(_icons, columns, rows);
+    for (final icon in _icons) {
+      if (icon.path == drop.path) continue;
+      if (positions[icon.path] == target &&
+          DesktopFiles.isDirectory(icon.path)) {
+        _moveIntoFolder(drop.path, icon.path);
+        return;
+      }
+    }
+    _moveIconTo(drop.path, target);
+  }
+
+  bool _isSameOrInside(String path, String folder) {
+    final base = folder.endsWith('/')
+        ? folder.substring(0, folder.length - 1)
+        : folder;
+    return path == base || path.startsWith('$base/');
+  }
+
+  Future<void> _moveIntoFolder(String path, String folderPath) async {
+    // A folder cannot be moved inside itself or one of its subfolders.
+    if (DesktopFiles.isDirectory(path) &&
+        _isSameOrInside(folderPath, path)) {
+      return;
+    }
+    final savedPosition = _savedPositions[path] ?? _lastPositions[path];
+    try {
+      final moves = await DesktopFiles.paste(
+        paths: [path],
+        directory: folderPath,
+        cut: true,
+      );
+      if (moves.isEmpty) return;
+      DesktopUndo.push(() async {
+        await DesktopFiles.undoPaste(moves, cut: true);
+        if (!mounted) return;
+        if (savedPosition != null) {
+          final position = savedPosition;
+          setState(() {
+            _savedPositions[path] = position;
+            _lastPositions[path] = position;
+          });
+        }
+        await _loadIcons();
+        await DesktopIconPositions.save(_savedPositions);
+      });
+      if (!mounted) return;
+      await _loadIcons();
+      await DesktopIconPositions.save(_savedPositions);
+    } catch (error) {
+      debugPrint('Move into folder failed: $error');
+      if (!mounted) return;
+      await _showError(_errorMessage(error));
+    }
   }
 
   Future<void> _moveIconTo(String path, IconPosition target) async {
@@ -246,8 +318,10 @@ class _DesktopIconsState extends State<DesktopIcons>
     setState(() {
       if (occupant != null) {
         _savedPositions[occupant.path] = current;
+        _lastPositions[occupant.path] = current;
       }
       _savedPositions[path] = target;
+      _lastPositions[path] = target;
     });
     await _savePositions();
     DesktopUndo.push(() async {
@@ -293,15 +367,44 @@ class _DesktopIconsState extends State<DesktopIcons>
     }
   }
 
-  Future<void> _loadIcons() async {
+  Future<void> _loadIcons({bool preserveLayout = true}) async {
     final icons = await DesktopIconsService.getIcons();
     if (!mounted) return;
     final paths = icons.map((icon) => icon.path).toSet();
     _savedPositions.removeWhere((path, _) => !paths.contains(path));
     _selectedPaths.retainAll(paths);
+    final oldPositions = Map<String, IconPosition>.of(_lastPositions);
+    var positionsChanged = false;
+    if (preserveLayout &&
+        !DesktopViewSettings.instance.autoArrange &&
+        _icons.isNotEmpty) {
+      // Keep the current layout when files are added or removed.
+      for (final path in paths) {
+        final oldPosition = oldPositions[path];
+        if (oldPosition == null) continue;
+        if (_savedPositions[path] != oldPosition) {
+          _savedPositions[path] = oldPosition;
+          positionsChanged = true;
+        }
+      }
+    }
+    final sorted = _sortIcons(icons);
     setState(() {
-      _icons = _sortIcons(icons);
+      for (final icon in _icons) {
+        if (paths.contains(icon.path)) continue;
+        final position = _lastPositions[icon.path];
+        if (position != null) {
+          _exitingIcons[icon.path] = (icon: icon, position: position);
+        }
+      }
+      for (final path in paths) {
+        _exitingIcons.remove(path);
+      }
+      _icons = sorted;
     });
+    if (positionsChanged) {
+      DesktopIconPositions.save(_savedPositions);
+    }
   }
 
   List<DesktopIcon> _sortIcons(List<DesktopIcon> icons) {
@@ -449,6 +552,78 @@ class _DesktopIconsState extends State<DesktopIcons>
     });
   }
 
+  bool _handleKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey != LogicalKeyboardKey.delete) return false;
+    if (!mounted || _selectedPaths.isEmpty) return false;
+    if (DesktopViewSettings.instance.hiddenIcons) return false;
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus?.context?.widget is EditableText) return false;
+    _trashPaths(List<String>.of(_selectedPaths));
+    return true;
+  }
+
+  Future<void> _trashPaths(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final trashed = <String>[];
+    final savedPositions = <String, IconPosition>{};
+    try {
+      for (final path in paths) {
+        await DesktopIconsService.trash(path);
+        trashed.add(path);
+        final saved = _savedPositions.remove(path);
+        final position = _lastPositions[path] ?? saved;
+        if (position != null) savedPositions[path] = position;
+      }
+    } catch (error) {
+      debugPrint('Move to trash failed: $error');
+      if (mounted) await _showError(_errorMessage(error));
+    }
+    if (trashed.isEmpty || !mounted) return;
+    await _savePositions();
+    setState(() {
+      _selectedPaths.removeAll(trashed);
+    });
+    DesktopUndo.push(() async {
+      for (final path in trashed) {
+        await DesktopFiles.restoreFromTrash(path);
+        final saved = savedPositions[path];
+        if (saved != null) _savedPositions[path] = saved;
+      }
+      await DesktopIconPositions.save(_savedPositions);
+      DesktopIconsService.refresh();
+    });
+    DesktopIconsService.refresh();
+  }
+
+  void _handlePlacement(IconPlacement placement) {
+    if (!mounted || DesktopViewSettings.instance.autoArrange) return;
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final columns = _columnsFor(box.size.width);
+    final rows = _rowsFor(box.size.height);
+    final column = math.min(
+      columns - 1,
+      math.max(0, ((placement.position.dx - _padding) / _cellWidth).floor()),
+    );
+    final row = math.min(
+      rows - 1,
+      math.max(0, ((placement.position.dy - _padding) / _cellHeight).floor()),
+    );
+    final target = (column: column, row: row);
+    final positions = _resolvePositions(_icons, columns, rows);
+    final occupied = positions.entries.any(
+      (entry) => entry.key != placement.path && entry.value == target,
+    );
+    if (occupied) return;
+    setState(() {
+      _savedPositions[placement.path] = target;
+      _lastPositions[placement.path] = target;
+    });
+    DesktopIconPositions.save(_savedPositions);
+  }
+
   Future<void> _showContextMenu(
     DesktopIcon icon,
     Offset globalPosition,
@@ -550,19 +725,7 @@ class _DesktopIconsState extends State<DesktopIcons>
           await _rename(icon);
           break;
         case _FileMenuAction.moveToTrash:
-          final path = icon.path;
-          await DesktopIconsService.trash(path);
-          final trashSaved = _savedPositions.remove(path);
-          await _savePositions();
-          DesktopUndo.push(() async {
-            await DesktopFiles.restoreFromTrash(path);
-            if (trashSaved != null) {
-              _savedPositions[path] = trashSaved;
-              await DesktopIconPositions.save(_savedPositions);
-            }
-            DesktopIconsService.refresh();
-          });
-          DesktopIconsService.refresh();
+          await _trashPaths([icon.path]);
           break;
         case _FileMenuAction.compress:
           final archive = await DesktopFiles.compress(
@@ -662,18 +825,19 @@ class _DesktopIconsState extends State<DesktopIcons>
     final newPath = await DesktopFiles.rename(oldPath, trimmed);
     if (_selectedPaths.remove(oldPath)) _selectedPaths.add(newPath);
     final saved = _savedPositions.remove(oldPath);
-    if (saved != null) {
-      _savedPositions[newPath] = saved;
+    final position = _lastPositions[oldPath] ?? saved;
+    if (position != null) {
+      _savedPositions[newPath] = position;
       await _savePositions();
     }
     DesktopUndo.push(() async {
       final restored =
           await DesktopFiles.rename(newPath, DesktopFiles.baseName(oldPath));
-      if (saved != null) {
-        _savedPositions.remove(newPath);
-        _savedPositions[restored] = saved;
-        await DesktopIconPositions.save(_savedPositions);
+      _savedPositions.remove(newPath);
+      if (position != null) {
+        _savedPositions[restored] = position;
       }
+      await DesktopIconPositions.save(_savedPositions);
       DesktopIconsService.refresh();
     });
     DesktopIconsService.refresh();
@@ -716,6 +880,7 @@ class _DesktopIconsState extends State<DesktopIcons>
     _dragPath = icon.path;
     _dragStart = event.position;
     _dragStarted = false;
+    _dragDropped = false;
   }
 
   void _handlePointerMove(PointerMoveEvent event, DesktopIcon icon) {
@@ -771,17 +936,7 @@ class _DesktopIconsState extends State<DesktopIcons>
           opacity: _draggingPath == icon.path ? 0.35 : 1,
           duration: const Duration(milliseconds: 120),
           curve: Curves.easeOut,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0.0, end: 1.0),
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, child) => Opacity(
-              opacity: value,
-              child: Transform.scale(
-                scale: 0.86 + 0.14 * value,
-                child: child,
-              ),
-            ),
+          child: _IconAppear(
             child: _DesktopIconItem(
               key: ValueKey(icon.path),
               icon: icon,
@@ -807,6 +962,7 @@ class _DesktopIconsState extends State<DesktopIcons>
         final columns = _columnsFor(constraints.maxWidth);
         final rows = _rowsFor(constraints.maxHeight);
         final positions = _resolvePositions(_icons, columns, rows);
+        _lastPositions = positions;
         if (!_reportedView) {
           _reportedView = true;
           final viewId = widget.viewId;
@@ -832,6 +988,26 @@ class _DesktopIconsState extends State<DesktopIcons>
               ),
               for (final icon in _icons)
                 _buildIcon(icon, positions[icon.path]!),
+              for (final ghost in _exitingIcons.values)
+                Positioned(
+                  key: ValueKey('exiting-${ghost.icon.path}'),
+                  left: _padding + ghost.position.column * _cellWidth,
+                  top: _padding + ghost.position.row * _cellHeight,
+                  width: _cellWidth,
+                  height: _cellHeight,
+                  child: IgnorePointer(
+                    child: _ExitingIcon(
+                      key: ValueKey('exiting-icon-${ghost.icon.path}'),
+                      icon: ghost.icon,
+                      onDone: () {
+                        if (!mounted) return;
+                        setState(() {
+                          _exitingIcons.remove(ghost.icon.path);
+                        });
+                      },
+                    ),
+                  ),
+                ),
               if (_marqueeRect != null)
                 Positioned.fromRect(
                   rect: _marqueeRect!,
@@ -902,7 +1078,7 @@ class _DesktopIconTile extends StatelessWidget {
       child: AnimatedContainer(
         width: cellWidth - 6,
         height: cellHeight - 6,
-        padding: const EdgeInsets.all(3),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOut,
         decoration: BoxDecoration(
@@ -917,7 +1093,7 @@ class _DesktopIconTile extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             iconWidget,
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             Flexible(
               child: Text(
                 icon.name,
@@ -927,6 +1103,7 @@ class _DesktopIconTile extends StatelessWidget {
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: size.labelSize,
+                  height: 1.1,
                   shadows: const [
                     Shadow(
                       color: Colors.black87,
@@ -989,6 +1166,109 @@ class _DesktopIconItemState extends State<_DesktopIconItem> {
             isHovered: _hovered,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _IconAppear extends StatefulWidget {
+  final Widget child;
+
+  const _IconAppear({required this.child});
+
+  @override
+  State<_IconAppear> createState() => _IconAppearState();
+}
+
+class _IconAppearState extends State<_IconAppear>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+  late final Animation<double> _scale = Tween<double>(
+    begin: 0.86,
+    end: 1.0,
+  ).animate(_curve);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _curve,
+      child: ScaleTransition(scale: _scale, child: widget.child),
+    );
+  }
+}
+
+class _ExitingIcon extends StatefulWidget {
+  final DesktopIcon icon;
+  final VoidCallback onDone;
+
+  const _ExitingIcon({super.key, required this.icon, required this.onDone});
+
+  @override
+  State<_ExitingIcon> createState() => _ExitingIconState();
+}
+
+class _ExitingIconState extends State<_ExitingIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeInCubic,
+  );
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).animate(_curve);
+  late final Animation<double> _scale = Tween<double>(
+    begin: 1.0,
+    end: 0.86,
+  ).animate(_curve);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed) widget.onDone();
+    });
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: ScaleTransition(
+        scale: _scale,
+        child: _DesktopIconTile(icon: widget.icon, isSelected: false),
       ),
     );
   }

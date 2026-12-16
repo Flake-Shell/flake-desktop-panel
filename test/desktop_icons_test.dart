@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flake_desktop_panel/main.dart';
 import 'package:flake_desktop_panel/services/desktop_files.dart';
 import 'package:flake_desktop_panel/services/desktop_icon_positions.dart';
+import 'package:flake_desktop_panel/services/desktop_icons_service.dart';
 import 'package:flake_desktop_panel/services/desktop_undo.dart';
 import 'package:flake_desktop_panel/services/desktop_view_settings.dart';
 
@@ -68,6 +69,7 @@ void main() {
   late String notesFile;
   late String folderPath;
   late List<Map<String, dynamic>> icons;
+  String? autoIncludePath;
 
   setUp(() {
     calls.clear();
@@ -80,6 +82,7 @@ void main() {
     externalDir = Directory.systemTemp.createTempSync('flake_external_test');
     DesktopIconPositions.storageDirectory = desktopDir.path;
     DesktopViewSettings.storageDirectory = desktopDir.path;
+    autoIncludePath = null;
     desktopFile = '${desktopDir.path}/test.desktop';
     File(desktopFile).writeAsStringSync('[Desktop Entry]\nType=Application\n');
     notesFile = '${desktopDir.path}/notes.txt';
@@ -119,7 +122,17 @@ void main() {
           case 'getPrimaryViewId':
             return primaryViewId;
           case 'getIcons':
-            return icons;
+            final result = List<Map<String, dynamic>>.of(icons);
+            if (autoIncludePath != null &&
+                Directory(autoIncludePath!).existsSync()) {
+              result.add({
+                'name': DesktopFiles.baseName(autoIncludePath!),
+                'iconData': null,
+                'path': autoIncludePath,
+                'isDesktopFile': false,
+              });
+            }
+            return result;
           case 'getDesktopDir':
             return desktopDir.path;
           case 'getApps':
@@ -496,6 +509,44 @@ void main() {
     expect(saved![notesFile], (column: 1, row: 0));
   });
 
+  testWidgets('a drop is kept when the native drag ends right after', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final notes = find.byKey(ValueKey(notesFile));
+    expect(tester.getTopLeft(notes), const Offset(16, 116));
+
+    final messenger = tester.binding.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      _iconsChannel.name,
+      _iconsChannel.codec.encodeMethodCall(
+        MethodCall('onIconDropped', {
+          'path': notesFile,
+          'x': 166.0,
+          'y': 66.0,
+        }),
+      ),
+      (_) {},
+    );
+    await messenger.handlePlatformMessage(
+      _iconsChannel.name,
+      _iconsChannel.codec.encodeMethodCall(
+        const MethodCall('onIconDragEnd'),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(notes), const Offset(116, 16));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    final saved = await tester.runAsync(DesktopIconPositions.load);
+    expect(saved![notesFile], (column: 1, row: 0));
+  });
+
   testWidgets('dropping onto another icon swaps their positions', (
     tester,
   ) async {
@@ -517,6 +568,50 @@ void main() {
     final saved = await tester.runAsync(DesktopIconPositions.load);
     expect(saved![folderPath], (column: 0, row: 1));
     expect(saved[notesFile], (column: 0, row: 2));
+  });
+
+  testWidgets('dropping an icon onto a folder moves it inside', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final notesIcon = icons.firstWhere((icon) => icon['path'] == notesFile);
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(folderPath))),
+      const Offset(16, 216),
+    );
+    icons = icons.where((icon) => icon['path'] != notesFile).toList();
+    await dropIcon(tester, notesFile, const Offset(66, 266));
+    await _pumpUntil(
+      tester,
+      () =>
+          File('$folderPath/notes.txt').existsSync() &&
+          find.byKey(ValueKey(notesFile)).evaluate().isEmpty,
+    );
+    expect(File(notesFile).existsSync(), isFalse);
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(folderPath))),
+      const Offset(16, 216),
+    );
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    final saved = await tester.runAsync(DesktopIconPositions.load);
+    expect(saved!.containsKey(notesFile), isFalse);
+
+    await _pumpUntil(tester, () => DesktopUndo.canUndo);
+    icons.add(notesIcon);
+    await sendCtrlZ(tester);
+    await _pumpUntil(
+      tester,
+      () =>
+          File(notesFile).existsSync() &&
+          find.byKey(ValueKey(notesFile)).evaluate().isNotEmpty,
+    );
+    expect(File('$folderPath/notes.txt').existsSync(), isFalse);
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(notesFile))),
+      const Offset(16, 116),
+    );
   });
 
   testWidgets('dragging an icon starts a native drag', (tester) async {
@@ -727,6 +822,26 @@ void main() {
     );
   });
 
+  testWidgets('new folder is placed at the clicked grid cell', (tester) async {
+    final folderPath = '${desktopDir.path}/New Folder';
+    autoIncludePath = folderPath;
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await openDesktopMenu(tester);
+    await tester.tap(find.widgetWithText(MenuItemButton, 'New Folder'));
+    await tester.pumpAndSettle();
+    await _pumpUntil(
+      tester,
+      () => Directory(folderPath).existsSync() && DesktopUndo.canUndo,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byKey(ValueKey(folderPath))),
+      const Offset(616, 416),
+    );
+  });
+
   testWidgets('New Document submenu creates a text file and undoes it', (
     tester,
   ) async {
@@ -841,6 +956,74 @@ void main() {
     });
     final saved = await tester.runAsync(DesktopIconPositions.load);
     expect(saved, isEmpty);
+  });
+
+  testWidgets('Delete moves the selected icon to trash', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('notes.txt'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+
+    expect(
+      calls.where((call) => call.method == 'trash').single.arguments,
+      {'path': notesFile},
+    );
+  });
+
+  testWidgets('Delete moves all icons selected with the marquee to trash', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(const Offset(5, 5));
+    await gesture.moveTo(const Offset(130, 210));
+    await tester.pump(const Duration(milliseconds: 150));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+
+    final trashed = calls
+        .where((call) => call.method == 'trash')
+        .map((call) => (call.arguments as Map)['path'])
+        .toList();
+    expect(trashed, unorderedEquals([desktopFile, notesFile]));
+  });
+
+  testWidgets('removed icons fade out with an animation', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    icons = icons.where((icon) => icon['path'] != notesFile).toList();
+    DesktopIconsService.refresh();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(ValueKey('exiting-$notesFile')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(ValueKey('exiting-$notesFile')), findsNothing);
+  });
+
+  testWidgets('deleting an icon leaves other icons in place', (tester) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+    final folder = find.byKey(ValueKey(folderPath));
+    expect(tester.getTopLeft(folder), const Offset(16, 216));
+
+    icons = icons.where((icon) => icon['path'] != notesFile).toList();
+    DesktopIconsService.refresh();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+
+    expect(find.text('notes.txt'), findsNothing);
+    expect(tester.getTopLeft(folder), const Offset(16, 216));
   });
 
   testWidgets('the file menu is translated', (tester) async {

@@ -544,6 +544,11 @@ static gboolean s_dragging = FALSE;
 static gchar* s_drag_path = nullptr;
 static GdkDragContext* s_drag_context = nullptr;
 static gboolean s_external_cut = FALSE;
+static gboolean s_dropped_internally = FALSE;
+static gboolean s_data_requested = FALSE;
+static gboolean s_left_surface = FALSE;
+static gboolean s_drag_failed = FALSE;
+static GtkDragResult s_drag_failure = GTK_DRAG_RESULT_SUCCESS;
 
 static void notify_dart(const gchar* method, FlValue* args) {
   if (s_desktop_icons_channel == nullptr) return;
@@ -566,6 +571,7 @@ static void dnd_drag_begin(GtkWidget* widget, GdkDragContext* context,
 static void dnd_drag_data_get(GtkWidget* widget, GdkDragContext* context,
                               GtkSelectionData* selection_data, guint info,
                               guint time, gpointer user_data) {
+  s_data_requested = TRUE;
   GdkDragAction action = gdk_drag_context_get_selected_action(context);
   if (action == 0) action = gdk_drag_context_get_suggested_action(context);
   if (s_drag_path == nullptr) return;
@@ -622,11 +628,61 @@ static void dnd_drag_data_delete(GtkWidget* widget, GdkDragContext* context,
   }
 }
 
+static void dnd_drag_leave(GtkWidget* widget, GdkDragContext* context,
+                           guint time, gpointer user_data) {
+  if (s_dragging) s_left_surface = TRUE;
+}
+
+static gboolean dnd_drag_failed(GtkWidget* widget, GdkDragContext* context,
+                                GtkDragResult result, gpointer user_data) {
+  s_drag_failed = TRUE;
+  s_drag_failure = result;
+  return FALSE;
+}
+
+static void notify_internal_drop(const gchar* path, gint x, gint y) {
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(args, "path", fl_value_new_string(path));
+  fl_value_set_string_take(args, "x", fl_value_new_float(x));
+  fl_value_set_string_take(args, "y", fl_value_new_float(y));
+  notify_dart("onIconDropped", args);
+}
+
 static void dnd_drag_end(GtkWidget* widget, GdkDragContext* context,
                          gpointer user_data) {
+  const gboolean was_dragging = s_dragging;
+  gchar* path = s_drag_path;
   s_dragging = FALSE;
   s_drag_context = nullptr;
-  g_clear_pointer(&s_drag_path, g_free);
+  s_drag_path = nullptr;
+  if (was_dragging && path != nullptr && !s_dropped_internally &&
+      !s_data_requested && !s_left_surface &&
+      !(s_drag_failed && s_drag_failure == GTK_DRAG_RESULT_USER_CANCELLED)) {
+    // The drag can end before the drop target gets a motion event, for
+    // example when the pointer stops moving as soon as the native drag
+    // starts. Treat a drop on the desktop as an internal move.
+    GdkSeat* seat = gdk_display_get_default_seat(gdk_display_get_default());
+    GdkDevice* pointer =
+        seat != nullptr ? gdk_seat_get_pointer(seat) : nullptr;
+    if (pointer != nullptr && s_dnd_view != nullptr) {
+      gint x = 0;
+      gint y = 0;
+      gdk_device_get_position(pointer, nullptr, &x, &y);
+      GtkAllocation allocation;
+      gtk_widget_get_allocation(GTK_WIDGET(s_dnd_view), &allocation);
+      if (x >= allocation.x && y >= allocation.y &&
+          x < allocation.x + allocation.width &&
+          y < allocation.y + allocation.height) {
+        notify_internal_drop(path, x, y);
+      }
+    }
+  }
+  g_free(path);
+  s_dropped_internally = FALSE;
+  s_data_requested = FALSE;
+  s_left_surface = FALSE;
+  s_drag_failed = FALSE;
+  s_drag_failure = GTK_DRAG_RESULT_SUCCESS;
   g_autoptr(FlValue) args = fl_value_new_map();
   notify_dart("onIconDragEnd", args);
 }
@@ -653,6 +709,7 @@ static gboolean dnd_drag_motion(GtkWidget* widget, GdkDragContext* context,
     return FALSE;
   }
   if (s_dragging) {
+    s_left_surface = FALSE;
     gdk_drag_status(context, GDK_ACTION_COPY, time);
     return TRUE;
   }
@@ -674,11 +731,8 @@ static gboolean dnd_drag_drop(GtkWidget* widget, GdkDragContext* context,
 
   if (s_dragging) {
     if (s_drag_path == nullptr) return FALSE;
-    g_autoptr(FlValue) args = fl_value_new_map();
-    fl_value_set_string_take(args, "path", fl_value_new_string(s_drag_path));
-    fl_value_set_string_take(args, "x", fl_value_new_float(x));
-    fl_value_set_string_take(args, "y", fl_value_new_float(y));
-    notify_dart("onIconDropped", args);
+    s_dropped_internally = TRUE;
+    notify_internal_drop(s_drag_path, x, y);
     gtk_drag_get_data(widget, context, target, time);
     return TRUE;
   }
@@ -731,6 +785,11 @@ static void dnd_view_destroyed(GtkWidget* widget, gpointer data) {
     s_dragging = FALSE;
     s_drag_context = nullptr;
     g_clear_pointer(&s_drag_path, g_free);
+    s_dropped_internally = FALSE;
+    s_data_requested = FALSE;
+    s_left_surface = FALSE;
+    s_drag_failed = FALSE;
+    s_drag_failure = GTK_DRAG_RESULT_SUCCESS;
   }
 }
 
@@ -750,6 +809,10 @@ static void attach_view_dnd(FlView* view) {
                    nullptr);
   g_signal_connect(widget, "drag-end", G_CALLBACK(dnd_drag_end), nullptr);
   g_signal_connect(widget, "drag-motion", G_CALLBACK(dnd_drag_motion),
+                   nullptr);
+  g_signal_connect(widget, "drag-leave", G_CALLBACK(dnd_drag_leave),
+                   nullptr);
+  g_signal_connect(widget, "drag-failed", G_CALLBACK(dnd_drag_failed),
                    nullptr);
   g_signal_connect(widget, "drag-drop", G_CALLBACK(dnd_drag_drop), nullptr);
   g_signal_connect(widget, "drag-data-received",
@@ -772,6 +835,11 @@ static gboolean start_native_drag(const gchar* path, double x, double y) {
       gtk_target_list_new(targets, G_N_ELEMENTS(targets));
   s_dragging = TRUE;
   s_drag_path = g_strdup(path);
+  s_dropped_internally = FALSE;
+  s_data_requested = FALSE;
+  s_left_surface = FALSE;
+  s_drag_failed = FALSE;
+  s_drag_failure = GTK_DRAG_RESULT_SUCCESS;
   s_drag_context = gtk_drag_begin_with_coordinates(
       GTK_WIDGET(s_dnd_view), target_list,
       static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY), 1,

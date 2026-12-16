@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 typedef IconDrop = ({String path, double x, double y});
 typedef ExternalDrop = ({List<String> paths, bool cut});
+typedef IconPlacement = ({String path, Offset position});
 
 class DesktopIcon {
   final String name;
@@ -82,7 +83,16 @@ class DesktopIconsService {
       StreamController<void>.broadcast();
   static final StreamController<ExternalDrop> _externalDrops =
       StreamController<ExternalDrop>.broadcast();
+  static final StreamController<IconPlacement> _placements =
+      StreamController<IconPlacement>.broadcast();
   static bool _handlerSet = false;
+
+  /// Places a newly created icon at [position] in the desktop grid.
+  static void placeIconAt(String path, Offset position) {
+    _placements.add((path: path, position: position));
+  }
+
+  static Stream<IconPlacement> get iconPlacements => _placements.stream;
 
   static void refresh() => revision.value++;
 

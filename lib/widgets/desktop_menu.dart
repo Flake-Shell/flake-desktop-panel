@@ -11,8 +11,9 @@ class DesktopMenu extends StatefulWidget {
   final VoidCallback onChangeWallpaper;
   final VoidCallback onOpenTerminal;
   final VoidCallback onPaste;
-  final VoidCallback onNewFolder;
-  final void Function(String baseName, String extension) onNewDocument;
+  final void Function(Offset position) onNewFolder;
+  final void Function(String baseName, String extension, Offset position)
+  onNewDocument;
   final VoidCallback onRefresh;
   final FocusNode? focusNode;
   final Widget child;
@@ -181,10 +182,11 @@ class _DesktopMenuState extends State<DesktopMenu>
   Widget _buildMenu(BuildContext context, RawMenuOverlayInfo info) {
     final l10n = AppLocalizations.of(context);
     final settings = DesktopViewSettings.instance;
+    final menuPosition = info.anchorRect.topLeft + (info.position ?? Offset.zero);
     return CustomSingleChildLayout(
       // Keeps the menu on the screen.
       delegate: DesktopTextSelectionToolbarLayoutDelegate(
-        anchor: info.anchorRect.topLeft + (info.position ?? Offset.zero),
+        anchor: menuPosition,
       ),
       child: TapRegion(
         groupId: info.tapRegionGroupId,
@@ -196,7 +198,7 @@ class _DesktopMenuState extends State<DesktopMenu>
               leadingIcon: const Icon(Icons.create_new_folder_outlined),
               onPressed: () {
                 _menu.close();
-                widget.onNewFolder();
+                widget.onNewFolder(menuPosition);
               },
               child: Text(l10n.newFolder),
             ),
@@ -213,9 +215,17 @@ class _DesktopMenuState extends State<DesktopMenu>
                 );
                 _menu.close();
                 if (choice == 'txt') {
-                  widget.onNewDocument(l10n.newTextDocument, 'txt');
+                  widget.onNewDocument(
+                    l10n.newTextDocument,
+                    'txt',
+                    menuPosition,
+                  );
                 } else if (choice == 'md') {
-                  widget.onNewDocument(l10n.newMarkdownDocument, 'md');
+                  widget.onNewDocument(
+                    l10n.newMarkdownDocument,
+                    'md',
+                    menuPosition,
+                  );
                 }
               },
             ),

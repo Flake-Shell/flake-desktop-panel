@@ -189,12 +189,13 @@ class _WallpaperScreenState extends State<WallpaperScreen>
     TerminalService.openTerminal();
   }
 
-  Future<void> _newFolder() async {
+  Future<void> _newFolder(Offset position) async {
     final l10n = AppLocalizations.of(context);
     try {
       final directory = await DesktopIconsService.getDesktopDir();
       if (directory.isEmpty) return;
       final path = await DesktopFiles.createDirectory(directory, l10n.newFolder);
+      DesktopIconsService.placeIconAt(path, position);
       DesktopUndo.push(() async {
         if (DesktopFiles.exists(path)) await DesktopFiles.deleteEntity(path);
         DesktopIconsService.refresh();
@@ -207,7 +208,11 @@ class _WallpaperScreenState extends State<WallpaperScreen>
     }
   }
 
-  Future<void> _newDocument(String baseName, String extension) async {
+  Future<void> _newDocument(
+    String baseName,
+    String extension,
+    Offset position,
+  ) async {
     try {
       final directory = await DesktopIconsService.getDesktopDir();
       if (directory.isEmpty) return;
@@ -215,6 +220,7 @@ class _WallpaperScreenState extends State<WallpaperScreen>
         directory,
         '$baseName.$extension',
       );
+      DesktopIconsService.placeIconAt(path, position);
       DesktopUndo.push(() async {
         if (DesktopFiles.exists(path)) await DesktopFiles.deleteEntity(path);
         DesktopIconsService.refresh();
