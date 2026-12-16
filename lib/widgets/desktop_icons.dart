@@ -40,13 +40,14 @@ class DesktopIcons extends StatefulWidget {
   State<DesktopIcons> createState() => _DesktopIconsState();
 }
 
-class _DesktopIconsState extends State<DesktopIcons> {
+class _DesktopIconsState extends State<DesktopIcons>
+    with SingleTickerProviderStateMixin {
   static const double _padding = 16;
   static const double _cellWidth = 100;
   static const double _cellHeight = 100;
 
   List<DesktopIcon> _icons = [];
-  DesktopIcon? _selectedIcon;
+  final Set<String> _selectedPaths = {};
   final _gridKey = GlobalKey();
   Map<String, IconPosition> _savedPositions = {};
   late final StreamSubscription<IconDrop> _dropSubscription;
@@ -59,6 +60,27 @@ class _DesktopIconsState extends State<DesktopIcons> {
   String? _dragPath;
   Offset? _dragStart;
   bool _dragStarted = false;
+
+  int? _marqueePointer;
+  Offset? _marqueeStart;
+  Rect? _marqueeRect;
+  bool _marqueeActive = false;
+  bool _marqueeAdditive = false;
+  Set<String> _marqueeBaseSelection = {};
+  late final AnimationController _marqueeController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 140),
+    reverseDuration: const Duration(milliseconds: 100),
+  );
+  late final CurvedAnimation _marqueeCurve = CurvedAnimation(
+    parent: _marqueeController,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  late final Animation<double> _marqueeScale = Tween<double>(
+    begin: 0.96,
+    end: 1.0,
+  ).animate(_marqueeCurve);
 
   @override
   void initState() {
@@ -82,6 +104,8 @@ class _DesktopIconsState extends State<DesktopIcons> {
     _dropSubscription.cancel();
     _dragEndSubscription.cancel();
     _externalDropSubscription.cancel();
+    _marqueeCurve.dispose();
+    _marqueeController.dispose();
     super.dispose();
   }
 
@@ -249,24 +273,18 @@ class _DesktopIconsState extends State<DesktopIcons> {
     if (!mounted) return;
     final paths = icons.map((icon) => icon.path).toSet();
     _savedPositions.removeWhere((path, _) => !paths.contains(path));
-    final selectedPath = _selectedIcon?.path;
-    DesktopIcon? selected;
-    if (selectedPath != null) {
-      for (final icon in icons) {
-        if (icon.path == selectedPath) {
-          selected = icon;
-          break;
-        }
-      }
-    }
+    _selectedPaths.retainAll(paths);
     setState(() {
       _icons = icons;
-      _selectedIcon = selected;
     });
   }
 
   void _handleTap(DesktopIcon icon) {
-    setState(() => _selectedIcon = icon);
+    setState(() {
+      _selectedPaths
+        ..clear()
+        ..add(icon.path);
+    });
   }
 
   Future<void> _openIcon(DesktopIcon icon) async {
@@ -280,15 +298,93 @@ class _DesktopIconsState extends State<DesktopIcons> {
   void _handleDoubleTap(DesktopIcon icon) async {
     await _openIcon(icon);
     if (mounted) {
-      setState(() => _selectedIcon = null);
+      setState(() => _selectedPaths.clear());
     }
+  }
+
+  void _handleBackgroundPointerDown(PointerDownEvent event) {
+    if ((event.buttons & kPrimaryButton) == 0) return;
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    final local =
+        box != null ? box.globalToLocal(event.position) : event.position;
+    _marqueePointer = event.pointer;
+    _marqueeStart = local;
+    _marqueeRect = null;
+    _marqueeActive = false;
+    _marqueeAdditive = HardwareKeyboard.instance.isControlPressed;
+    _marqueeBaseSelection =
+        _marqueeAdditive ? Set<String>.of(_selectedPaths) : <String>{};
+  }
+
+  void _handleBackgroundPointerMove(PointerMoveEvent event) {
+    if (_marqueePointer != event.pointer) return;
+    if ((event.buttons & kPrimaryButton) == 0) return;
+    final start = _marqueeStart;
+    if (start == null) return;
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final local = box.globalToLocal(event.position);
+    if (!_marqueeActive) {
+      if ((local - start).distance < 4) return;
+      _marqueeActive = true;
+      _marqueeController.forward(from: 0);
+    }
+    final rect = Rect.fromPoints(start, local);
+    final columns = _columnsFor(box.size.width);
+    final rows = _rowsFor(box.size.height);
+    final positions = _resolvePositions(_icons, columns, rows);
+    final selected = <String>{..._marqueeBaseSelection};
+    for (final icon in _icons) {
+      final position = positions[icon.path]!;
+      final iconRect = Rect.fromLTWH(
+        _padding + position.column * _cellWidth,
+        _padding + position.row * _cellHeight,
+        _cellWidth,
+        _cellHeight,
+      );
+      if (iconRect.overlaps(rect)) {
+        selected.add(icon.path);
+      }
+    }
+    setState(() {
+      _marqueeRect = rect;
+      _selectedPaths
+        ..clear()
+        ..addAll(selected);
+    });
+  }
+
+  void _handleBackgroundPointerEnd(PointerEvent event) {
+    if (_marqueePointer != event.pointer) return;
+    final wasActive = _marqueeActive;
+    final additive = _marqueeAdditive;
+    _marqueePointer = null;
+    _marqueeStart = null;
+    _marqueeBaseSelection = {};
+    if (!mounted) return;
+    if (wasActive) {
+      setState(() => _marqueeActive = false);
+      _marqueeController.reverse().whenComplete(() {
+        if (!mounted || _marqueeActive) return;
+        setState(() => _marqueeRect = null);
+      });
+      return;
+    }
+    setState(() {
+      _marqueeRect = null;
+      if (!additive) _selectedPaths.clear();
+    });
   }
 
   Future<void> _showContextMenu(
     DesktopIcon icon,
     Offset globalPosition,
   ) async {
-    setState(() => _selectedIcon = icon);
+    setState(() {
+      _selectedPaths
+        ..clear()
+        ..add(icon.path);
+    });
     final l10n = AppLocalizations.of(context);
     final isFolder = DesktopFiles.isDirectory(icon.path);
     final overlay =
@@ -513,6 +609,7 @@ class _DesktopIconsState extends State<DesktopIcons> {
     if (trimmed.isEmpty || trimmed == currentName) return;
     final oldPath = icon.path;
     final newPath = await DesktopFiles.rename(oldPath, trimmed);
+    if (_selectedPaths.remove(oldPath)) _selectedPaths.add(newPath);
     final saved = _savedPositions.remove(oldPath);
     if (saved != null) {
       _savedPositions[newPath] = saved;
@@ -637,7 +734,7 @@ class _DesktopIconsState extends State<DesktopIcons> {
             child: _DesktopIconItem(
               key: ValueKey(icon.path),
               icon: icon,
-              isSelected: _selectedIcon == icon,
+              isSelected: _selectedPaths.contains(icon.path),
               onTap: () => _handleTap(icon),
               onDoubleTap: () => _handleDoubleTap(icon),
               onSecondaryTap: (globalPosition) =>
@@ -670,8 +767,39 @@ class _DesktopIconsState extends State<DesktopIcons> {
             key: _gridKey,
             clipBehavior: Clip.none,
             children: [
+              Positioned.fill(
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: _handleBackgroundPointerDown,
+                  onPointerMove: _handleBackgroundPointerMove,
+                  onPointerUp: _handleBackgroundPointerEnd,
+                  onPointerCancel: _handleBackgroundPointerEnd,
+                ),
+              ),
               for (final icon in _icons)
                 _buildIcon(icon, positions[icon.path]!),
+              if (_marqueeRect != null)
+                Positioned.fromRect(
+                  rect: _marqueeRect!,
+                  child: IgnorePointer(
+                    child: FadeTransition(
+                      opacity: _marqueeCurve,
+                      child: ScaleTransition(
+                        scale: _marqueeScale,
+                        child: DecoratedBox(
+                          key: const ValueKey('marquee-selection'),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.7),
+                            ),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         );
@@ -714,45 +842,48 @@ class _DesktopIconTile extends StatelessWidget {
       );
     }
 
-    return AnimatedContainer(
-      width: cellWidth,
-      height: cellHeight,
-      padding: const EdgeInsets.all(6),
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOut,
-      decoration: BoxDecoration(
-        color: isSelected
-            ? Colors.white.withValues(alpha: 0.25)
-            : isHovered
-            ? Colors.white.withValues(alpha: 0.12)
-            : null,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          iconWidget,
-          const SizedBox(height: 4),
-          Flexible(
-            child: Text(
-              icon.name,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                shadows: [
-                  Shadow(
-                    color: Colors.black87,
-                    blurRadius: 4,
-                    offset: Offset(0, 1),
-                  ),
-                ],
+    return Padding(
+      padding: const EdgeInsets.all(3),
+      child: AnimatedContainer(
+        width: cellWidth - 6,
+        height: cellHeight - 6,
+        padding: const EdgeInsets.all(3),
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: isSelected
+              ? Colors.white.withValues(alpha: 0.25)
+              : isHovered
+              ? Colors.white.withValues(alpha: 0.12)
+              : null,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            iconWidget,
+            const SizedBox(height: 4),
+            Flexible(
+              child: Text(
+                icon.name,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  shadows: [
+                    Shadow(
+                      color: Colors.black87,
+                      blurRadius: 4,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -788,6 +919,7 @@ class _DesktopIconItemState extends State<_DesktopIconItem> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         onDoubleTap: widget.onDoubleTap,
         onSecondaryTapUp: (details) =>

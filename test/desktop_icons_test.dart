@@ -630,6 +630,51 @@ void main() {
     expect(source.existsSync(), isTrue);
   });
 
+  testWidgets('dragging on the desktop selects icons with a marquee', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FlakeShellApp(viewId: 1));
+    await tester.pumpAndSettle();
+
+    Color? colorOf(String name) {
+      final container = tester.widget<Container>(
+        find
+            .ancestor(of: find.text(name), matching: find.byType(Container))
+            .first,
+      );
+      return (container.decoration as BoxDecoration?)?.color;
+    }
+
+    final gesture = await tester.startGesture(const Offset(5, 5));
+    await gesture.moveTo(const Offset(130, 210));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('marquee-selection')), findsOneWidget);
+    final marquee = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('marquee-selection')),
+    );
+    expect(
+      (marquee.decoration as BoxDecoration).borderRadius,
+      BorderRadius.circular(8),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(colorOf('Flake Test App'), isNotNull);
+    expect(colorOf('notes.txt'), isNotNull);
+    expect(colorOf('folder'), isNull);
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('marquee-selection')), findsNothing);
+    expect(colorOf('Flake Test App'), isNotNull);
+    expect(colorOf('notes.txt'), isNotNull);
+    expect(colorOf('folder'), isNull);
+
+    // Clicking the empty desktop clears the selection.
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+    expect(colorOf('Flake Test App'), isNull);
+    expect(colorOf('notes.txt'), isNull);
+  });
+
   testWidgets('the file menu is translated', (tester) async {
     tester.platformDispatcher.localesTestValue = [const Locale('zh', 'CN')];
     addTearDown(tester.platformDispatcher.clearLocalesTestValue);
