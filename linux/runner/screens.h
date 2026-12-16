@@ -9,6 +9,7 @@ typedef struct {
   GdkMonitor* monitor;
   gchar* name;  // Of the connector, such as "DP-1".
   GtkWidget* window;
+  FlView* view;
   int64_t view_id;
 } Screen;
 
@@ -21,5 +22,8 @@ const GPtrArray* screens_get(void);
 // Returns nullptr if there is no such screen.
 const Screen* screens_find_by_name(const gchar* name);
 const Screen* screens_find_by_view(int64_t view_id);
+
+// Returns the view_id of the primary monitor, or -1 if not found.
+int64_t screens_get_primary_view_id(void);
 
 #endif  // FLAKE_SCREENS_H_

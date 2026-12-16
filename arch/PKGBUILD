@@ -16,6 +16,7 @@ depends=(
     'wayland'
     'libstdc++'
     'glibc'
+    'librsvg'
     'xdg-desktop-portal'
 )
 # Also needs the Flutter SDK on PATH, which the Arch repositories do not ship:
@@ -24,6 +25,7 @@ makedepends=(
     'clang'
     'cmake'
     'git'
+    'librsvg'
     'ninja'
     'pkgconf'
 )

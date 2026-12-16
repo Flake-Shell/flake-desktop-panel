@@ -15,5 +15,149 @@
   "images": "Images",
   "@images": {
     "description": "Name of the file type filter in the file chooser"
+  },
+  "open": "Open",
+  "@open": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "openWithOtherApp": "Open With Other Application",
+  "@openWithOtherApp": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "cut": "Cut",
+  "@cut": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "copy": "Copy",
+  "@copy": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "rename": "Rename...",
+  "@rename": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "moveToTrash": "Move to Trash",
+  "@moveToTrash": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "compressFolder": "Compress 1 folder",
+  "@compressFolder": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "compressFile": "Compress 1 file",
+  "@compressFile": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "newFolderWithItems": "New Folder with 1 item",
+  "@newFolderWithItems": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "properties": "Properties",
+  "@properties": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "showInFiles": "Show in Files",
+  "@showInFiles": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "openInTerminal": "Open in Terminal",
+  "@openInTerminal": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "paste": "Paste",
+  "@paste": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "newFolder": "New Folder",
+  "@newFolder": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesName": "Name",
+  "@propertiesName": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesLocation": "Location",
+  "@propertiesLocation": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesType": "Type",
+  "@propertiesType": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesSize": "Size",
+  "@propertiesSize": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "propertiesModified": "Modified",
+  "@propertiesModified": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "operationFailed": "Operation failed",
+  "@operationFailed": {
+    "description": "Desktop file context menu / properties dialog"
+  },
+  "newDocument": "New Document",
+  "@newDocument": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "newTextDocument": "New Text Document",
+  "@newTextDocument": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "newMarkdownDocument": "New Markdown Document",
+  "@newMarkdownDocument": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "sortBy": "Sort By",
+  "@sortBy": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "sortByName": "Name",
+  "@sortByName": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "sortBySize": "Size",
+  "@sortBySize": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "sortByType": "Type",
+  "@sortByType": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "sortByModified": "Modified Time",
+  "@sortByModified": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "iconSize": "Icon Size",
+  "@iconSize": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "iconSizeSmall": "Small Icons",
+  "@iconSizeSmall": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "iconSizeMedium": "Medium Icons",
+  "@iconSizeMedium": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "iconSizeLarge": "Large Icons",
+  "@iconSizeLarge": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "autoArrange": "Auto Arrange",
+  "@autoArrange": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "hideDesktopIcons": "Hide Desktop Icons",
+  "@hideDesktopIcons": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "showDesktopIcons": "Show Desktop Icons",
+  "@showDesktopIcons": {
+    "description": "Desktop background context menu or view setting"
+  },
+  "refresh": "Refresh",
+  "@refresh": {
+    "description": "Desktop background context menu or view setting"
   }
 }

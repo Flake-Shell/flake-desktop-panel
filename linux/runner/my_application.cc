@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "dbus_service.h"
+#include "desktop_icons.h"
 #include "screens.h"
 
 struct _MyApplication {
@@ -37,6 +38,9 @@ static void my_application_activate(GApplication* application) {
 
   // Initialize DBus service for wallpaper management
   flake_dbus_init(fl_engine_get_binary_messenger(engine));
+
+  // Initialize desktop icons service
+  desktop_icons_init(fl_engine_get_binary_messenger(engine));
 }
 
 // Implements GApplication::local_command_line.

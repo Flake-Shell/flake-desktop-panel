@@ -61,6 +61,7 @@ static Screen* screen_new(GdkMonitor* monitor, const gchar* name) {
   screen->monitor = GDK_MONITOR(g_object_ref(monitor));
   screen->name = g_strdup(name);
   screen->window = GTK_WIDGET(g_object_ref(window));
+  screen->view = view;
   screen->view_id = fl_view_get_id(view);
   return screen;
 }
@@ -133,4 +134,21 @@ const Screen* screens_find_by_view(int64_t view_id) {
     if (screen->view_id == view_id) return screen;
   }
   return nullptr;
+}
+
+int64_t screens_get_primary_view_id(void) {
+  GdkDisplay* display = gdk_display_get_default();
+  GdkMonitor* primary = gdk_display_get_primary_monitor(display);
+  // Fall back to the first monitor if there is no primary one.
+  if (primary == nullptr && gdk_display_get_n_monitors(display) > 0) {
+    primary = gdk_display_get_monitor(display, 0);
+  }
+  if (primary == nullptr) return -1;
+
+  for (guint i = 0; i < s_screens->len; i++) {
+    const Screen* screen =
+        static_cast<const Screen*>(g_ptr_array_index(s_screens, i));
+    if (screen->monitor == primary) return screen->view_id;
+  }
+  return -1;
 }

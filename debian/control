@@ -11,6 +11,7 @@ Build-Depends:
  libglib2.0-dev,
  libgtk-3-dev,
  libgtk-layer-shell-dev,
+ librsvg2-dev,
  ninja-build,
  pkgconf | pkg-config
 Standards-Version: 4.6.2

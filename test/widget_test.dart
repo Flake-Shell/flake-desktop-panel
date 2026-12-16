@@ -168,8 +168,8 @@ void main() {
 
   testWidgets('a right-click elsewhere closes the context menu and opens it '
       'there', (tester) async {
-    const first = Offset(300, 200);
-    const second = Offset(100, 400);
+    const first = Offset(300, 20);
+    const second = Offset(100, 20);
     Rect menu() => tester.getRect(find.byType(SizeTransition).last);
 
     await tester.pumpWidget(const FlakeShellApp(viewId: 0));
@@ -196,14 +196,14 @@ void main() {
   testWidgets('the last of several quick right-clicks wins', (tester) async {
     await tester.pumpWidget(const FlakeShellApp(viewId: 0));
     for (final x in const [100.0, 200.0, 300.0, 400.0]) {
-      await tester.tapAt(Offset(x, 200), buttons: kSecondaryButton);
+      await tester.tapAt(Offset(x, 20), buttons: kSecondaryButton);
       await tester.pump(const Duration(milliseconds: 20));
     }
     await tester.pumpAndSettle();
     expect(find.text('Change wallpaper'), findsOneWidget);
     expect(
       tester.getTopLeft(find.byType(SizeTransition).last),
-      const Offset(400, 200),
+      const Offset(400, 20),
     );
   });
 
